@@ -1,3 +1,4 @@
+# 核对并打包 ATS V11A 固件，与已保存且字节一致的 UMA V11 镜像配对。脚本不访问串口或设备，已有候选固件保留原样。
 """Verify/package V11A ATS; pair with the byte-identical, preserved UMA V11.
 
 No serial/device access. Never overwrite an existing firmware candidate.
@@ -144,7 +145,7 @@ def main():
         'input_log_sha256':inputs,'v10_and_v11_packages_preserved':True,
         'package_checks':'ATF/header/member CRCs, SDK member identity and app body/checksums; proprietary inner ATF container compared with SDK output',
     }
-    # Publish only after all checks, including preservation of existing work.
+    # 全部校验通过、确认现有工作成果保留后，才发布本次候选包。
     with AP.open('xb') as f: f.write(data)
     for out in (AO,UO):
         (out/'manifest.json').write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')

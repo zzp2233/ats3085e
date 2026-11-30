@@ -1,3 +1,4 @@
+# 仅用 Python 标准库准备本地 OneNET 设备鉴权数据并验证 MQTT 3.1.1 会话。日志会隐去设备密钥、令牌和接收载荷，可用 --help 查看命令。
 """Local OneNET device credentials and MQTT 3.1.1 bring-up (standard library only).
 
 Never prints the device key, token, or received payload. Run --help for commands.
@@ -65,7 +66,7 @@ def validate(config):
 
 def write_private(path, config):
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Refuse overwrites; retain earlier credentials until the user replaces them.
+    # 保留现有凭据文件，由使用者明确决定何时替换。
     fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
         json.dump(config, stream, separators=(",", ":"))
@@ -127,7 +128,7 @@ def probe(config, timeout=30, connector=socket.create_connection):
     validate(config)
     root = "$sys/{}/{}/thing/property/post".format(PRODUCT, DEVICE)
     message_id = str(time.time_ns() // 1000000)
-    # Omit time so the platform uses receipt time; never reuse the old log timestamp.
+    # 省略上报时间，平台采用接收时刻，避免重复使用旧日志的时间戳。
     payload = json.dumps(dict(id=message_id, version="1.0",
                               params=dict(record_state=dict(value=0))), separators=(",", ":")).encode()
     sock = connector((config["host"], config["port"]), timeout=timeout)
@@ -205,7 +206,7 @@ def main():
             probe(json.loads(args.config.read_text(encoding="utf-8")))
         return 0
     except (OSError, ValueError, RuntimeError) as error:
-        # Parsing/OS exceptions can contain source text. Do not echo their arguments.
+        # 解析或系统异常可能含有输入原文，只输出脱敏后的诊断。
         if type(error) in (ConnectionError, TimeoutError, RuntimeError):
             print("FAILED: {}".format(error), file=sys.stderr)
         else:

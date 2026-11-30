@@ -12,26 +12,26 @@
 #ifndef	_ACTIONS_SOC_RESET_H_
 #define	_ACTIONS_SOC_RESET_H_
 
-#define	RESET_ID_DMA			0             /* DMA 外设的复位编号，对应 RMU_MRCR0 位 0。 */
-#define	RESET_ID_SD0			1             /* SD0 外设的复位编号，对应 RMU_MRCR0 位 1。 */
-#define	RESET_ID_SD1			2             /* SD1 外设的复位编号，对应 RMU_MRCR0 位 2。 */
-#define	RESET_ID_OTFD			3             /* OTFD 外设的复位编号，对应 RMU_MRCR0 位 3。 */
-#define	RESET_ID_SPI0			4             /* SPI0 外设的复位编号，对应 RMU_MRCR0 位 4。 */
-#define	RESET_ID_SPI1			5             /* SPI1 外设的复位编号，对应 RMU_MRCR0 位 5。 */
-#define	RESET_ID_SPI2			6             /* SPI2 外设的复位编号，对应 RMU_MRCR0 位 6。 */
-#define	RESET_ID_SPI3			7             /* SPI3 外设的复位编号，对应 RMU_MRCR0 位 7。 */
-#define	RESET_ID_SPI0CACHE		8             /* SPI0CACHE 外设的复位编号，对应 RMU_MRCR0 位 8。 */
-#define	RESET_ID_SPI1CACHE		9             /* SPI1CACHE 外设的复位编号，对应 RMU_MRCR0 位 9。 */
-#define	RESET_ID_USB			10            /* USB 外设的复位编号，对应 RMU_MRCR0 位 10。 */
-#define	RESET_ID_USB2			11            /* USB2 外设的复位编号，对应 RMU_MRCR0 位 11。 */
+#define	RESET_ID_DMA			0     /* DMA 外设的复位编号，对应 RMU_MRCR0 位 0。 */
+#define	RESET_ID_SD0			1     /* SD0 外设的复位编号，对应 RMU_MRCR0 位 1。 */
+#define	RESET_ID_SD1			2     /* SD1 外设的复位编号，对应 RMU_MRCR0 位 2。 */
+#define	RESET_ID_OTFD			3     /* OTFD 外设的复位编号，对应 RMU_MRCR0 位 3。 */
+#define	RESET_ID_SPI0			4     /* SPI0 外设的复位编号，对应 RMU_MRCR0 位 4。 */
+#define	RESET_ID_SPI1			5     /* SPI1 外设的复位编号，对应 RMU_MRCR0 位 5。 */
+#define	RESET_ID_SPI2			6     /* SPI2 外设的复位编号，对应 RMU_MRCR0 位 6。 */
+#define	RESET_ID_SPI3			7     /* SPI3 外设的复位编号，对应 RMU_MRCR0 位 7。 */
+#define	RESET_ID_SPI0CACHE		8     /* SPI0CACHE 外设的复位编号，对应 RMU_MRCR0 位 8。 */
+#define	RESET_ID_SPI1CACHE		9     /* SPI1CACHE 外设的复位编号，对应 RMU_MRCR0 位 9。 */
+#define	RESET_ID_USB			10    /* USB 外设的复位编号，对应 RMU_MRCR0 位 10。 */
+#define	RESET_ID_USB2			11    /* USB2 外设的复位编号，对应 RMU_MRCR0 位 11。 */
 #define	RESET_ID_DE				12    /* DE 外设的复位编号，对应 RMU_MRCR0 位 12。 */
-#define	RESET_ID_JPEG			13            /* JPEG 外设的复位编号，对应 RMU_MRCR0 位 13。 */
-#define	RESET_ID_LCD			14            /* LCD 外设的复位编号，对应 RMU_MRCR0 位 14。 */
-#define	RESET_ID_GPU			15            /* GPU 外设的复位编号，对应 RMU_MRCR0 位 15。 */
+#define	RESET_ID_JPEG			13    /* JPEG 外设的复位编号，对应 RMU_MRCR0 位 13。 */
+#define	RESET_ID_LCD			14    /* LCD 外设的复位编号，对应 RMU_MRCR0 位 14。 */
+#define	RESET_ID_GPU			15    /* GPU 外设的复位编号，对应 RMU_MRCR0 位 15。 */
 #define	RESET_ID_SE				16    /* SE 外设的复位编号，对应 RMU_MRCR0 位 16。 */
-#define	RESET_ID_PWM			17            /* PWM 外设的复位编号，对应 RMU_MRCR0 位 17。 */
-#define	RESET_ID_AVS			18            /* AVS 外设的复位编号，对应 RMU_MRCR0 位 18。 */
-#define	RESET_ID_LRADC			19            /* LRADC 外设的复位编号，对应 RMU_MRCR0 位 19。 */
+#define	RESET_ID_PWM			17    /* PWM 外设的复位编号，对应 RMU_MRCR0 位 17。 */
+#define	RESET_ID_AVS			18    /* AVS 外设的复位编号，对应 RMU_MRCR0 位 18。 */
+#define	RESET_ID_LRADC			19    /* LRADC 外设的复位编号，对应 RMU_MRCR0 位 19。 */
 
 #define	RESET_ID_SDMA			21    /* SDMA 外设的复位编号，对应 RMU_MRCR0 位 21。 */
 #define	RESET_ID_I2C3			23    /* I2C3 外设的复位编号，对应 RMU_MRCR0 位 23。 */
@@ -69,29 +69,29 @@
 
 #ifndef _ASMLANGUAGE
 
-/**
-  * @brief  清零相应 RMU 位以施加外设复位。
-  * @param  reset_id：[输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
-  * @retval 无；超出上限不操作。
-  * @note   复位会使外设配置失效。
-  */
-void acts_reset_peripheral_assert(int reset_id);
+    /**
+     * @brief            清零相应 RMU 位以施加外设复位。
+     * @param  reset_id  [输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
+     * @retval           无；超出上限不操作。
+     * @note             复位会使外设配置失效。
+     */
+    void acts_reset_peripheral_assert(int reset_id);
 
-/**
-  * @brief  置一相应 RMU 位以解除外设复位。
-  * @param  reset_id：[输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
-  * @retval 无；超出上限不操作。
-  * @note   解除后仍需重新配置外设。
-  */
-void acts_reset_peripheral_deassert(int reset_id);
+    /**
+     * @brief            置一相应 RMU 位以解除外设复位。
+     * @param  reset_id  [输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
+     * @retval           无；超出上限不操作。
+     * @note             解除后仍需重新配置外设。
+     */
+    void acts_reset_peripheral_deassert(int reset_id);
 
-/**
-  * @brief  依次施加和解除外设复位。
-  * @param  reset_id：[输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
-  * @retval 无；超出上限不操作。
-  * @note   内部不增加延时，调用者需安排重新配置及软件缓存失效。
-  */
-void acts_reset_peripheral(int reset_id);
+    /**
+     * @brief            依次施加和解除外设复位。
+     * @param  reset_id  [输入]0～RESET_ID_MAX_ID 内的有效 RESET_ID_*。
+     * @retval           无；超出上限不操作。
+     * @note             内部不增加延时，调用者需安排重新配置及软件缓存失效。
+     */
+    void acts_reset_peripheral(int reset_id);
 
 #endif    /* _ASMLANGUAGE */
 

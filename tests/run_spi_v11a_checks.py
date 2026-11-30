@@ -1,3 +1,4 @@
+# 在独立结果中记录 V11A 回归检查，保留原有 V11 验证证据。
 """Record V11A regression results without replacing the original V11 evidence."""
 from pathlib import Path
 import json

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #
-# Build Actions SoC firmware (RAW/USB/OTA)
+# 根据分区配置和各组件镜像生成炬芯固件，输出 RAW、USB 或 OTA 所需的包。
 #
 # Copyright (c) 2017 Actions Semiconductor Co., Ltd
 #
@@ -27,7 +27,7 @@ import re
 
 from ctypes import *
 
-# private module
+# 导入本工具目录中的 NVRAM 属性处理模块。
 from nvram_prop import *;
 
 CFG_TEST_GENERATE_OTA_FIRMWARES_COUNT = 3
@@ -38,7 +38,7 @@ PRODUCTION_GLOBAL_BUFFER_DEFAULT_SIZE = 0x1000000
 
 PARTITION_ALIGNMENT   = 0x1000
 
-class PARTITION_ENTRY(Structure): # import from ctypes
+class PARTITION_ENTRY(Structure): # 使用 ctypes 定义与磁盘布局一致的紧凑结构。
     _pack_ = 1
     _fields_ = [
         ("name",            c_uint8 * 8),
@@ -50,10 +50,10 @@ class PARTITION_ENTRY(Structure): # import from ctypes
         ("offset",          c_uint32),
         ("size",            c_uint32),
         ("entry_offs",      c_uint32),
-        ] # 64 bytes
+        ] # 分区条目占 0x18 字节，见 SIZEOF_PARTITION_ENTRY。
 SIZEOF_PARTITION_ENTRY   = 0x18
 
-class PARTITION_TABLE(Structure): # import from ctypes
+class PARTITION_TABLE(Structure): # 分区表使用 ctypes 的紧凑布局。
     _pack_ = 1
     _fields_ = [
         ("magic",           c_uint32),
@@ -65,13 +65,13 @@ class PARTITION_TABLE(Structure): # import from ctypes
         ("parts",           PARTITION_ENTRY * 30),
         ("reserved2",       c_uint8 * 4),
         ("table_crc",       c_uint32),
-        ] # 64 bytes
+        ] # 分区表占 0x2e8 字节，含 30 个条目及表尾校验码。
 SIZEOF_PARTITION_TABLE   = 0x2e8
-PARTITION_TABLE_MAGIC = 0x54504341   #'ACPT'
+PARTITION_TABLE_MAGIC = 0x54504341   # 小端存储时的标识为 ACPT。
 
 partition_type_table = {'RESERVED':0, 'BOOT':1, 'SYSTEM':2, 'RECOVERY':3, 'DATA':4, 'TEMP':5, 'SYS_PARAM':6}
 
-class FIRMWARE_VERSION(Structure): # import from ctypes
+class FIRMWARE_VERSION(Structure): # 用 ctypes 描述固件版本信息块。
     _pack_ = 1
     _fields_ = [
         ("magic",           c_uint32),
@@ -82,12 +82,12 @@ class FIRMWARE_VERSION(Structure): # import from ctypes
         ("board_name",      c_uint8 * 32),
         ("reserved",        c_uint8 * 12),
         ("checksum",        c_uint32),
-        ] # 128 bytes
+        ] # 版本信息占 128 字节。
 SIZEOF_FIRMWARE_VERSION   = 0x80
-FIRMWARE_VERSION_MAGIC = 0x52455646   #'FVER'
+FIRMWARE_VERSION_MAGIC = 0x52455646   # 小端存储时的标识为 FVER。
 
 
-class IMAGE_HEADER(Structure): # import from ctypes
+class IMAGE_HEADER(Structure): # 用 ctypes 描述镜像头。
     _pack_ = 1
     _fields_ = [
         ("magic",           c_uint32),
@@ -102,9 +102,9 @@ class IMAGE_HEADER(Structure): # import from ctypes
         ("data_checksum",   c_uint32),
         ("reserved",        c_uint8 * 28),
         ("header_crc",      c_uint32),
-        ] # 64 bytes
+        ] # 镜像头占 64 字节。
 SIZEOF_IMAGE_HEADER   = 64
-IMAGE_HEADER_MAGIC = 0x4d494341     #'ACIM'
+IMAGE_HEADER_MAGIC = 0x4d494341     # 小端存储时的标识为 ACIM。
 
 MP_CARD_CFG_NAME="mp_card.cfg"
 FW_MAKER_EXT_CFG_NAME="fw_maker_ext.cfg"
@@ -118,7 +118,7 @@ encrypt_fw = ''
 efuse_bin = ''
 ext_name = ''
 
-# table for calculating CRC
+# CRC16 查找表，每个字节索引一项。
 CRC16_TABLE = [
         0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
         0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7,
@@ -155,6 +155,7 @@ CRC16_TABLE = [
         ]
 
 def reflect(crc):
+    # 将输入整数 crc 的低 16 位按位反序，返回反序后的整数。
     """
     :type n: int
     :rtype: int
@@ -165,6 +166,7 @@ def reflect(crc):
     return int(''.join(m) ,2)
 
 def _crc16(data, crc, table):
+    # 用 256 项查找表处理字节序列 data，返回 16 位校验值。多项式为 0x1021，输入与输出均按位反序，结果不再与非零掩码异或。初值由 crc 指定，公开入口 crc16 默认使用 0xffff。
     """Calculate CRC16 using the given table.
     `data`      - data for calculating CRC, must be bytes
     `crc`       - initial value
@@ -185,12 +187,13 @@ def _crc16(data, crc, table):
 
     crc = reflect(crc)
 
-    # swap byte
+    # 将高、低两个字节互换为镜像字段使用的次序。
     crc = ((crc >> 8) & 0xff) | ((crc & 0xff) << 8)
 
     return crc
 
 def crc16(data, crc=0xffff):
+    # 计算字节序列 data 的 CRC16，初值 crc 默认取 0xffff。
     """Calculate CRC16.
     `data`      - data for calculating CRC, must be bytes
     `crc`       - initial value
@@ -288,6 +291,7 @@ def align_up(data, alignment):
     return align_down(data + alignment - 1, alignment)
 
 def run_cmd(cmd):
+    # 按字符串参数列表 cmd 启动子进程，返回合并后的标准输出、错误输出字节及对应退出码（两个元组成员）。
     """Echo and run the given command.
 
     Args:
@@ -348,7 +352,7 @@ class firmware(object):
         self.crc_full_chunk_size = self.crc_chunk_size + 2
         self.part_num = 0
         self.partitions = []
-        self.disk_size = 0x400000   # 4MB by default
+        self.disk_size = 0x400000   # 未指定容量时默认取 4 MiB。
         self.fw_xml_file = cfg_file
         self.fw_dir = os.path.dirname(cfg_file)
         self.bin_dir = os.path.join(self.fw_dir, 'bin')
@@ -395,7 +399,7 @@ class firmware(object):
             cur_time = time.strftime('%y%m%d%H%M',time.localtime(time.time()))
             version_name = self.fw_version['version_name'].replace('$(build_time)', cur_time)
             self.fw_version['version_name'] = version_name
-            # gen fw build time file
+            # 生成记录固件构建时间的文件。
             fw_build_time_file = os.path.join(self.fw_dir, FW_BUILD_TIME_FILE_NAME)
             with open(fw_build_time_file, 'w') as f:
                 f.write(cur_time)
@@ -452,7 +456,7 @@ class firmware(object):
             panic('firmware encryt must be enabled')
 
     def __find_key_info(self, key, cfg_str):
-        # key defintion pattern: key = "string0, string1";
+        # 匹配属性定义，如 key = "string0, string1";。
         key_p = re.compile('^\s*%s\s*=\s*"(.+)"\s*;\s*$' %key, re.M)
         cfg_info_list = key_p.findall(cfg_str)
         if cfg_info_list:
@@ -463,6 +467,7 @@ class firmware(object):
             return []
 
     def rebuild_sdfs(self, bin_dir):
+        # 重新构建 SDFS 镜像，把配置文件与提示音资源打入文件系统。
         """rebuild sdfs, in order to append configuration and tone files.
         """
         fw_cfg_file = os.path.join(bin_dir, "fw_configuration.cfg")
@@ -585,14 +590,14 @@ class firmware(object):
             panic('Cannot found encrypt fw')
 
         if (is_windows()):
-            # windows
+            # 选择 Windows 工具。
             fw2x_path = script_path + '/utils/windows/fw2x.exe'
         else:
             if ('32bit' == platform.architecture()[0]):
-                # linux x86
+                # 选择 32 位 x86 Linux 工具。
                 fw2x_path = script_path + '/utils/linux-x86/fw2x/fw2x'
             else:
-                # linux x86_64
+                # 选择 64 位 x86 Linux 工具。
                 fw2x_path = script_path + '/utils/linux-x86_64/fw2x/fw2x'
 
         chip_name = "DVB"
@@ -606,7 +611,7 @@ class firmware(object):
             if name_obj:
                 chip_name = name_obj.groups()[0]
 
-        # extrace lfi.bin from btsys.fw
+        # 调用 FW2X 的 MakeEncryptBin，使用指定芯片、密钥材料及块大小处理当前镜像。
         fw2x_cmd = [fw2x_path, '-fsssfffs', encrypt_fw, 'MakeEncryptBin',\
                'Encrypt', str(blk_size), file_path, file_path, efuse_bin, chip_name]
         (outmsg, exit_code) = run_cmd(fw2x_cmd)
@@ -813,19 +818,19 @@ class firmware(object):
             """
             boot_storage_id = 0
             data_storage_id = 0
-            # check boot storage id
+            # 从启用 DFU 的启动分区确定启动介质编号。
             for part in self.partitions:
                 if (('file_name' in part.keys()) and ('true' == part['enable_dfu']) and ('BOOT' == part['type'])):
                     boot_storage_id = int(part['storage_id'], 0)
 
-            # write normal partition first
+            # 在烧写清单中先写普通分区。
             for part in self.partitions:
                 if (('file_name' in part.keys()) and ('true' == part['enable_dfu']) and ('BOOT' != part['type'])):
                     if (boot_storage_id == int(part['storage_id'], 0)) :
                         f.write('WFILE=\"' + part['file_name'] + '\",' + part['file_address'])
                         f.write(';\n')
 
-            # nor boot ,can have extern data storage
+            # 从 NOR 启动时，数据分区可以位于另一种存储介质。
             if (boot_storage_id == 0):
                 for part in self.partitions:
                     if (('file_name' in part.keys()) and ('true' == part['enable_dfu']) and ('BOOT' != part['type'])):
@@ -834,34 +839,34 @@ class firmware(object):
                             f.write(';\n')
                             data_storage_id = int(part['storage_id'], 0)
 
-            # write boot partition
+            # 在普通分区之后写启动分区。
             for part in self.partitions:
                 if (('file_name' in part.keys()) and ('true' == part['enable_dfu']) and ('BOOT' == part['type'])):
                     if (boot_storage_id == int(part['storage_id'], 0)):
                         f.write('WFILE=\"' + part['file_name'] + '\",' + part['file_address'])
                         f.write(';\n')
 
-            # check the current solution such as NOR-only, NAND-only, NOR + NAND
+            # 根据启动介质和数据介质生成量产工具的存储类型。
 
-            # check the current solution such as NOR-only, EMMC-only NAND-only, NOR + NAND, NOR + EMMC
+            # NOR 启动时用数据介质区分单 NOR、NOR 配 eMMC 或 NOR 配 NAND。
             if (boot_storage_id == 0):
                 if (data_storage_id == 0):
-                    f.write('INF_TDK_STORAGE_TYPE=1' + ';\n') # NOR-only solution
+                    f.write('INF_TDK_STORAGE_TYPE=1' + ';\n') # 仅使用 NOR。
                 elif (data_storage_id == 1):
-                    f.write('INF_TDK_STORAGE_TYPE=4' + ';\n') # NOR + EMMC solution
+                    f.write('INF_TDK_STORAGE_TYPE=4' + ';\n') # NOR 启动，数据放在 eMMC。
                 else :
-                    f.write('INF_TDK_STORAGE_TYPE=3' + ';\n') # NOR + NAND solution
+                    f.write('INF_TDK_STORAGE_TYPE=3' + ';\n') # NOR 启动，数据放在 NAND。
                 f.write('EXTERN_DATA_STG_CAP=0x80000' + ';\n')
-            elif (boot_storage_id == 1):  # EMMC-only solution
-                f.write('INF_TDK_STORAGE_TYPE=2' + ';\n') # EMMC-only solution
-            else:  # NAND-only solution
-                f.write('INF_TDK_STORAGE_TYPE=0' + ';\n') # NAND-only solution
+            elif (boot_storage_id == 1):  # 从 eMMC 启动。
+                f.write('INF_TDK_STORAGE_TYPE=2' + ';\n') # 对应量产工具的 eMMC 类型值。
+            else:  # 从 NAND 启动。
+                f.write('INF_TDK_STORAGE_TYPE=0' + ';\n') # 对应量产工具的 NAND 类型值。
 
             global_buffer_size = max(self.disk_size, 0)
             if global_buffer_size > PRODUCTION_GLOBAL_BUFFER_DEFAULT_SIZE:
                 f.write('INF_GLOBAL_BUFFER_SIZE=' + str(global_buffer_size) + ';\n')
 
-            # The length of 'VER' field is limited to 32 bytes
+            # VER 字段容量为 32；以下按 Python 字符串长度判断，超限时截取前 31 个字符。
             if len(self.fw_version['version_name']) > 32:
                 fw_ver_temp = self.fw_version['version_name'][0:31]
             else:
@@ -869,11 +874,11 @@ class firmware(object):
 
             f.write('VER=\"' + fw_ver_temp + '\"' + ';\n');
 
-            #add mp card config
+            # 如存在，包含量产卡配置文件。
             if os.path.exists(os.path.join(self.bin_dir, MP_CARD_CFG_NAME)):
                 f.write('#include \"' + MP_CARD_CFG_NAME + '\"\n')
 
-            #add extern data config
+            # 如存在，包含外部数据区配置。
             if os.path.exists(os.path.join(self.bin_dir, FW_MAKER_EXT_CFG_NAME)):
                 f.write('#include \"' + FW_MAKER_EXT_CFG_NAME + '\"\n')
 
@@ -913,10 +918,10 @@ class firmware(object):
                 os.remove(fw_file)
 
             if ('32bit' == platform.architecture()[0]):
-                # linux x86
+                # 选择 32 位 x86 Linux 工具。
                 maker_path = script_path + '/utils/linux-x86/maker/PyMaker.pyo'
             else:
-                # linux x86_64
+                # 选择 64 位 x86 Linux 工具。
                 maker_path = script_path + '/utils/linux-x86_64/maker/PyMaker.pyo'
             cmd = ['python2', '-O', maker_path, '-c', maker_cfgfile, '-o', fw_file, '--mf', '1']
 
@@ -1037,7 +1042,7 @@ class firmware(object):
             # f_u.write("adfu_start\n")
 
             swrite_data_list = []
-            # write dfu data
+            # 写入 DFU 数据文件及其包内位置。
             for part in self.partitions:
                 if ('file_name' in part.keys()) and ('true' == part['enable_dfu']):
                     w_file_name = part['file_name']
@@ -1103,7 +1108,7 @@ class firmware(object):
 
             f_u.write("\ndisconnect reboot\n")
 
-            #add extern data config
+            # 将可选的外部数据配置纳入结果。
             f.write('\n#include "fw_product.cfg"\n')
             if os.path.isfile(os.path.join(self.orig_bin_dir, "fwimage.cfg")):
                 f.write('#include "fwimage.cfg"\n')
@@ -1125,10 +1130,10 @@ class firmware(object):
                    '-o', upg_file, '-mf']
         else:
             if ('32bit' == platform.architecture()[0]):
-                # linux x86
+                # 选择 32 位 x86 Linux 工具。
                 maker_path = script_path + '/utils/linux-x86/maker/PyMaker.pyo'
             else:
-                # linux x86_64
+                # 选择 64 位 x86 Linux 工具。
                 maker_path = script_path + '/utils/linux-x86_64/maker/PyMaker.pyo'
             cmd = ['python2', '-O', maker_path, '-c', maker_cfgfile, '-o', upg_file, '--mf', '1']
 
@@ -1180,22 +1185,22 @@ def main(argv):
  	        fw.generate_raw_image(fw_prefix + '_raw.bin')
  	        fw.generate_earphone_firmware(fw_prefix + '.fw')
 
- 	        # build ota for firmware
+                # 生成固件 OTA 包。
  	        fw.fw_xml_file = os.path.join(fw.fw_dir, 'ota_firmware.xml')
  	        if os.path.exists(fw.fw_xml_file):
  	            fw.build_ota_image('ota_firmware.bin')
- 	        # build ota for fonts
+                # 生成字体 OTA 包。
  	        fw.fw_xml_file = os.path.join(fw.fw_dir, 'ota_fonts.xml')
  	        if os.path.exists(fw.fw_xml_file):
  	            fw.build_ota_image('ota_fonts.bin')
  	        fw.fw_xml_file = os.path.join(fw.fw_dir, 'ota_full.xml')
  	        if os.path.exists(fw.fw_xml_file):
  	            fw.build_ota_image('ota_full.bin')
- 	        # build ota for res
+                # 生成资源 OTA 包。
  	        fw.fw_xml_file = os.path.join(fw.fw_dir, 'ota_res.xml')
  	        if os.path.exists(fw.fw_xml_file):
  	            fw.build_ota_image('ota_res.bin')
- 	        # build ota for res_b
+                # 生成备用资源区 res_b 的 OTA 包。
  	        fw.fw_xml_file = os.path.join(fw.fw_dir, 'ota_res_b.xml')
  	        if os.path.exists(fw.fw_xml_file):
  	            fw.build_ota_image('ota_res_b.bin')

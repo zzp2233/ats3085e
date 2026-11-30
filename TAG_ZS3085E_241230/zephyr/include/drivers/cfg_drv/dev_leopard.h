@@ -26,7 +26,6 @@ DSP 配置
 */
 #define  CONFIG_DSP_NAME                  "DSP"    /* DSP设备注册名。 */
 
-
 /*
 BTC 配置
 */
@@ -38,8 +37,9 @@ BTC 配置
 #ifndef CONFIG_AUDIO_OUT_ACTS_DEV_NAME
 #define CONFIG_AUDIO_OUT_ACTS_DEV_NAME  "audio_out"    /* 未由上层覆盖时使用的音频输出设备名。 */
 #endif
+
 #ifndef CONFIG_AUDIO_IN_ACTS_DEV_NAME
-#define CONFIG_AUDIO_IN_ACTS_DEV_NAME   "audio_in"     /* 未由上层覆盖时使用的音频输入设备名。 */
+#define CONFIG_AUDIO_IN_ACTS_DEV_NAME   "audio_in"    /* 未由上层覆盖时使用的音频输入设备名。 */
 #endif
 
 /*
@@ -48,7 +48,6 @@ BTC 配置
 #ifndef CONFIG_DSP_ACTS_DEV_NAME
 #define CONFIG_DSP_ACTS_DEV_NAME  "dsp_acts"    /* 未由上层覆盖时使用的DSP驱动名。 */
 #endif
-
 
 /*
 PMUADC 配置
@@ -59,7 +58,7 @@ PMUADC 配置
 #define PMUADC_ID_SENSOR		(3)     /* PMU ADC的SENSOR逻辑通道编号；不是GPIO号。 */
 #define PMUADC_ID_SVCC			(4)     /* PMU ADC的SVCC逻辑通道编号；不是GPIO号。 */
 #define	PMUADC_ID_LRADC1		(5)     /* PMU ADC的LRADC1逻辑通道编号；不是GPIO号。 */
-#define	PMUADC_ID_VCCI		    (6)         /* PMU ADC的VCCI逻辑通道编号；不是GPIO号。 */
+#define	PMUADC_ID_VCCI		    (6)     /* PMU ADC的VCCI逻辑通道编号；不是GPIO号。 */
 #define	PMUADC_ID_LRADC2		(7)     /* PMU ADC的LRADC2逻辑通道编号；不是GPIO号。 */
 #define	PMUADC_ID_LRADC3		(8)     /* PMU ADC的LRADC3逻辑通道编号；不是GPIO号。 */
 #define	PMUADC_ID_LRADC4		(9)     /* PMU ADC的LRADC4逻辑通道编号；不是GPIO号。 */
@@ -90,31 +89,64 @@ PMUADC 配置
 #define PANEL_QSPI_DDR_1   (7)    /* QSPI_DDR_1显示接口子类编号，具体线序由显示驱动解释。 */
 #define PANEL_QSPI_DDR_2   (8)    /* QSPI_DDR_2显示接口子类编号，具体线序由显示驱动解释。 */
 
-/* 完整接口编码：高字节大类，低字节子类 */
-#define PANEL_PORT_TYPE(major, minor) (((major) << 8) | (minor))    /* major大类左移8位并合并minor子类；输入须避免字段互相覆盖。 */
+/* 完整接口编码：高字节大类，低字节子类
+ * major大类左移8位并合并minor子类；输入须避免字段互相覆盖。 */
+#define PANEL_PORT_TYPE(major, minor) (((major) << 8) | (minor))
 
-#define PANEL_PORT_MCU_8080  PANEL_PORT_TYPE(PANEL_PORT_MCU, PANEL_MCU_8080)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_MCU_6800  PANEL_PORT_TYPE(PANEL_PORT_MCU, PANEL_MCU_6800)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_MCU_8080  PANEL_PORT_TYPE(PANEL_PORT_MCU, PANEL_MCU_8080)
 
-#define PANEL_PORT_SPI_3LINE_1  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_3LINE_1)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_SPI_3LINE_2  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_3LINE_2)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_SPI_4LINE_1  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_4LINE_1)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_SPI_4LINE_2  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_4LINE_2)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_QSPI         PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI)           /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_QSPI_SYNC    PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_SYNC)      /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_QSPI_DDR_0   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_0)     /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_QSPI_DDR_1   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_1)     /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
-#define PANEL_PORT_QSPI_DDR_2   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_2)     /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_MCU_6800  PANEL_PORT_TYPE(PANEL_PORT_MCU, PANEL_MCU_6800)
 
-/* TR显示接口子类编码 */
-#define PANEL_PORT_TR_LCD  PANEL_PORT_TYPE(PANEL_PORT_TR, 0)    /* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_SPI_3LINE_1  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_3LINE_1)
 
-/* 显示像素格式位图，RGB各分量位数由名称给出。 */
-#define PANEL_PIXEL_FORMAT_RGB_888   (0x1 << 0)    /* RGB_888像素格式标志位，用于选择缓冲区像素布局。 */
-#define PANEL_PIXEL_FORMAT_ARGB_8888 (0x1 << 3)    /* ARGB_8888像素格式标志位，用于选择缓冲区像素布局。 */
-#define PANEL_PIXEL_FORMAT_RGB_565   (0x1 << 4)    /* RGB_565像素格式标志位，用于选择缓冲区像素布局。 */
-#define PANEL_PIXEL_FORMAT_BGR_565   (0x1 << 5)    /* BGR_565像素格式标志位，用于选择缓冲区像素布局。 */
-#define PANEL_PIXEL_FORMAT_BGR_888   (0x1 << 6)    /* BGR_888像素格式标志位，用于选择缓冲区像素布局。 */
-#define PANEL_PIXEL_FORMAT_XRGB_8888 (0x1 << 7)    /* XRGB_8888像素格式标志位，用于选择缓冲区像素布局。 */
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_SPI_3LINE_2  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_3LINE_2)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_SPI_4LINE_1  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_4LINE_1)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_SPI_4LINE_2  PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_SPI_4LINE_2)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_QSPI         PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_QSPI_SYNC    PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_SYNC)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_QSPI_DDR_0   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_0)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_QSPI_DDR_1   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_1)
+
+/* 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_QSPI_DDR_2   PANEL_PORT_TYPE(PANEL_PORT_SPI, PANEL_QSPI_DDR_2)
+
+/* TR显示接口子类编码
+ * 组合显示接口类型，使用右侧对应大类和子类编码。 */
+#define PANEL_PORT_TR_LCD  PANEL_PORT_TYPE(PANEL_PORT_TR, 0)
+
+/* 显示像素格式位图，RGB各分量位数由名称给出。
+ * RGB_888像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_RGB_888   (0x1 << 0)
+
+/* ARGB_8888像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_ARGB_8888 (0x1 << 3)
+
+/* RGB_565像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_RGB_565   (0x1 << 4)
+
+/* BGR_565像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_BGR_565   (0x1 << 5)
+
+/* BGR_888像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_BGR_888   (0x1 << 6)
+
+/* XRGB_8888像素格式标志位，用于选择缓冲区像素布局。 */
+#define PANEL_PIXEL_FORMAT_XRGB_8888 (0x1 << 7)
 
 #endif    /* DEV_LEOPARD_H_ */

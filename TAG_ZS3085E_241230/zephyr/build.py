@@ -102,6 +102,7 @@ def read_choice(  tip, path):
 
 # 执行命令参数列表并等待退出，返回合并后的原始输出字节和进程退出码。调用方据此决定是否报告错误。
 def run_cmd(cmd):
+    # 按参数列表 cmd 启动子进程，合并标准输出与错误输出，返回输出字节和退出码。
     """Echo and run the given command.
 
     Args:

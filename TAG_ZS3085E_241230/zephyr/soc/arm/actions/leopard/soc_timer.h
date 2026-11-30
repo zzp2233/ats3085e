@@ -12,13 +12,19 @@
 #ifndef SOC_TIMER_H_
 #define SOC_TIMER_H_    /* 防止定时器类型及内联函数重复定义。 */
 
-#define     T0_CTL_EN                                                         5    /* TIMER0控制寄存器计数使能位的位置，使用时须移位构造掩码。 */
-#define     T0_CTL_RELO                                                       2    /* 重装控制位的位置，不是已移位掩码。 */
-#define     T0_CTL_ZIEN                                                       1    /* 计数事件中断使能位的位置。 */
-#define     T0_CTL_ZIPD                                                       0    /* 中断挂起状态位的位置，驱动回写控制值清除。 */
+/* TIMER0控制寄存器计数使能位的位置，使用时须移位构造掩码。 */
+#define     T0_CTL_EN                                                         5
+
+/* 重装控制位的位置，不是已移位掩码。 */
+#define     T0_CTL_RELO                                                       2
+
+/* 计数事件中断使能位的位置。 */
+#define     T0_CTL_ZIEN                                                       1
+
+/* 中断挂起状态位的位置，驱动回写控制值清除。 */
+#define     T0_CTL_ZIPD                                                       0
 
 #define TIMER_MAX_CYCLES_VALUE			0xfffffffful    /* 32位计数/重装范围的最大无符号值。 */
-
 
 /* 定时器连续三个32位寄存器的布局；volatile不是CPU内存屏障，也不保证固定延时。 */
 typedef struct {
@@ -28,18 +34,21 @@ typedef struct {
 } timer_register_t;
 
 /**
-  * @brief  在定时器寄存器配置之间执行短暂的软件等待。
-  * @param  无。
-  * @retval 无。
-  * @note   执行10次volatile循环；实际时间受编译器与CPU时钟影响，不能按微秒计时使用。
-  */
+ * @brief    在定时器寄存器配置之间执行短暂的软件等待。
+ * @param    无。
+ * @retval   无。
+ * @note     执行10次volatile循环；实际时间受编译器与CPU时钟影响，不能按微秒计时使用。
+ */
 static inline void timer_reg_wait(void)
 {
-	volatile int i;             /* volatile循环变量保留循环读写，避免简单优化删除等待。 */
+    /* i：volatile循环变量保留循环读写，避免简单优化删除等待。 */
+    volatile int i;
 
-	for (i = 0; i < 10; i++)    /* 固定执行10轮空循环，给前面的寄存器写入留出间隔。 */
-		;
+    /* 固定执行10轮空循环，给前面的寄存器写入留出间隔。 */
+    for(i = 0; i < 10; i++)
+    {
+        ;
+    }
 }
-
 
 #endif    /* SOC_TIMER_H_ */

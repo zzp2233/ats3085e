@@ -1,3 +1,4 @@
+// 配置本工作区的 VS Code 串口监视器，供联调时选择波特率、标记接收时间和保存 ATS3085E 日志。
 {
   // ATS3085E 调试串口：UART0 / 115200 / 8-N-1 / 无流控
   // 板端配置来源：zephyr/.config 里 CONFIG_UART_ACTS_PORT_0_BAUD_RATE=115200

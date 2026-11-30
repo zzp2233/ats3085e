@@ -1,3 +1,4 @@
+# 在 ARM 模型中运行实际 V11 Shell 命令，并用独立实现的对端模拟连续两个确认帧。
 """Run the actual V11 shell command with an independently modeled two-ACK peer."""
 from pathlib import Path
 import argparse
@@ -425,7 +426,7 @@ class HostTests(unittest.TestCase):
         before=m.get('transfers')
         m.set('file_rx_fault',1);m.set('file_notice_corrupt',1);m.set('file_resync_fail',3)
         self.assertNotEqual(m.call('probe_info'),0)
-        # Four invalid notices, not the two-frame valid notice shortcut.
+        # 注入四个无效通知，覆盖有效通知只占两帧时不会经过的路径。
         self.assertEqual(m.get('transfers')-before,10)
         self.assertEqual(m.get('file_resyncs'),1)
         count=m.get('transfers')
@@ -465,7 +466,7 @@ class HostTests(unittest.TestCase):
         self.assertEqual(m.get('file_finished'),0)
         self.assertEqual(m.get('invariant_error'),0)
         m.set('file_source_size',480)
-        # The existing HTTP probe sends one byte from source offset zero.
+        # 现有 HTTP 探针从源偏移零开始发送一个字节。
         m.set('file_expected_crc',zlib.crc32(b'\0'))
         self.assertEqual(m.call('probe_http'),0)
         self.assertEqual(m.get('invariant_error'),0)
@@ -485,7 +486,7 @@ class HostTests(unittest.TestCase):
         if 'response_diag' not in m.sym:self.skipTest('requires --p4-diag')
         m.set('file_expected_crc',zlib.crc32(b'\0'));m.set('network_hold_ms',2500)
         self.assertEqual(m.call('probe_response'),0)
-        # Two 17-word samples, initial 7 registers, wait and count.
+        # 计入两份各 17 个机器字的样本、初始的 7 个寄存器，以及等待时间和次数。
         import struct
         values=struct.unpack('<43I',bytes(m.uc.mem_read(m.sym['response_diag'],172)))
         self.assertEqual(values[41:43],(2500000,2))
@@ -494,11 +495,11 @@ class HostTests(unittest.TestCase):
         self.assertEqual(m.get('invariant_error'),0)
 
     def test_https_clock_uses_real_soc_divider(self):
-        # Execute the production clock selector as well as the mocked SPI peer.
-        # A shell-only mock previously accepted the unsupported 1 MHz setting.
+        # 同时执行真实时钟选择代码和 SPI 对端模型；
+        # 先前只模拟 Shell 时会错误地接受不支持的 1 MHz 配置。
         m = Model()
         self.assertEqual(m.call('probe_https_clock'), 0)
-        self.assertEqual(m.get('clock_register') & 0x30f, 7)  # HOSC /8
+        self.assertEqual(m.get('clock_register') & 0x30f, 7)  # 高速晶振 HOSC 的八分频。
         self.assertEqual(m.get('clock_writes'), 1)
         m = Model()
         self.assertEqual(m.call('probe_1mhz_clock'), -34)
@@ -542,7 +543,7 @@ class HostTests(unittest.TestCase):
                                       ('rng_stuck', 2, -5), ('rng_stuck', 3, -5),
                                       ('rng_lock_fail', 1, -16)]:
             m = Model(); m.set(kind, value)
-            m.set('now_us', 0xfffffe00)  # Timeout comparison must survive wrap.
+            m.set('now_us', 0xfffffe00)  # 即使计数器回绕，超时比较仍应成立。
             m.uc.mem_write(m.sym['entropy_output'], b'\xcc' * 48)
             self.assertEqual(m.call('probe_entropy'), expected)
             self.assertEqual(bytes(m.uc.mem_read(m.sym['entropy_output'], 48)), bytes(48))
@@ -560,7 +561,7 @@ class HostTests(unittest.TestCase):
     def test_entropy_detects_repeated_sample_across_calls(self):
         m = Model()
         self.assertEqual(m.call('probe_entropy'), 0)
-        m.set('rng_samples', 5)  # Next hardware value repeats the last value.
+        m.set('rng_samples', 5)  # 下一个硬件采样值与上一个相同。
         self.assertEqual(m.call('probe_entropy'), -5)
         self.assertEqual(bytes(m.uc.mem_read(m.sym['entropy_output'], 48)), bytes(48))
         self.assertEqual(m.get('rng_locked'), 0)
@@ -623,7 +624,7 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(m.get('fs_calls'), 0)
                 self.assertEqual(m.get('probe_allocated'), 0)
                 self.assertEqual(m.get('invariant_error'), 0)
-                # Never reuse an expired/single-use request, even after HTTP failure.
+                # 即使 HTTP 失败，也不能重用已经过期或限用一次的请求。
                 opens = m.get('opens')
                 self.assertEqual(m.call('probe_putgen'), -22)
                 self.assertEqual(m.get('opens'), opens)
@@ -928,11 +929,11 @@ static inline int fs_close(struct fs_file_t *f) {(void)f;++fs_calls;return 0;}
 ''',encoding='utf-8')
     s=(MAIN/'system_app_shell.c').read_text(encoding='utf-8')
     start=s.index('static uint8_t s_swap_tx[')
-    end=s.index('\n/**',s.index('    return ret;\n}',s.index('static int spi2swap_run')))
+    end=s.index('static int shell_spi2swap(',s.index('static int spi2swap_run'))
     h=old.HARNESS.replace('/* PRODUCTION_COMMAND */',STUBS+s[start:end])+EXTRA
     clock_source=(ROOT/'TAG_ZS3085E_241230/zephyr/soc/arm/actions/leopard/soc_clock.c').read_text(encoding='utf-8')
     clock_start=clock_source.index('#define SPI2_CLK_SRC_MASK')
-    clock_end=clock_source.index('\n/**',clock_source.index('    return 0;\n}',clock_start))
+    clock_end=clock_source.index('static void acts_clk_set_rate_spi(',clock_source.index('static int acts_clk_set_rate_spi2(',clock_start))
     h += r'''
 #define CONFIG_HOSC_CLK_MHZ 32
 #define CMU_SPI2CLK 7u

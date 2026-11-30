@@ -1,3 +1,5 @@
+# 用固定输入和本地替身验证 P3 上传工具的请求签名、初始化对账、板端结果核对和完成条件。
+
 import hashlib
 import hmac
 import json
@@ -49,7 +51,7 @@ class DirectTests(unittest.TestCase):
             done = dict(ready, syncStatus='SYNC_SUCCESS')
             with patch.object(direct, 'request_init', return_value=(200, json.dumps({'status': '00000', 'result': ready}))) as init, \
                  patch.object(direct, 'request_post', return_value=(200, json.dumps({'status': '00000', 'result': done}).encode())) as post:
-                # Production request_init returns bytes, keep persisted response realistic.
+                # 实际 request_init 返回字节序列，测试也按相同格式保存应答。
                 init.return_value = (200, json.dumps({'status': '00000', 'result': ready}).encode())
                 direct.complete_upload(root, b'offline', ready)
                 self.assertEqual(post.call_count, 1)

@@ -1,3 +1,4 @@
+# 11 月 19 日录音分片上传协议的 PC 参考实现。HTTP 传输仅连回环地址，凭据由调用者提供；会话引擎通过回调交付请求，固件桥接层可复用相同的请求与应答用例。
 """PC reference for the Nov 19 recording upload contract.
 
 The HTTP transport is deliberately loopback-only. Credentials are injected by
@@ -103,6 +104,7 @@ def post_session(config, transport, path, payload):
 def upload(config: UploadConfig, transport: Transport, recording: Recording,
            local_id, filename, duration_ms, recorded_at=None, part_size=PART_SIZE,
            max_requests=128, max_retries=3):
+    # 每次 PUT 后以及 complete 结果不确定时都用 init 对账。进程重启后，使用同一文件及本地 ID 即可根据服务端 pendingParts 恢复进度；文件仍由调用者持有。
     """Reconcile with init after each PUT or an ambiguous complete.
 
     A new process can start with the same file and local ID and recover from
@@ -168,7 +170,7 @@ def upload(config: UploadConfig, transport: Transport, recording: Recording,
             continue
         if not 200 <= http_status < 300 and http_status not in (403, 408, 429) and http_status < 500:
             raise UploadError("PUT failed with HTTP {}".format(http_status))
-        # Even a 2xx only confirms this request; init owns the durable progress.
+        # 即便本次收到 2xx，已持久化的分片进度仍以接下来 init 的返回为准。
     raise UploadError("upload did not finish within the request budget")
 
 

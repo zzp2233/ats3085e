@@ -1,3 +1,4 @@
+# 让实际主机命令与模拟对端交互，验证分块计数、成对 ACK 的拒绝条件和命令输入边界。DMA 寄存器及 READY 中断行为由其他测试覆盖。
 """Execute the production host command with a modeled peer, not a copied loop.
 
 Independent tests cover real DMA MMIO and READY IRQ behavior in other suites.
@@ -223,7 +224,7 @@ if __name__ == '__main__':
     out = args.build_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     source = (MAIN / 'system_app_shell.c').read_text(encoding='utf-8')
     start = source.index('static uint8_t s_swap_tx[')
-    end = source.index('\n/**', source.index('    return ret;\n}', source.index('static int spi2swap_run')))
+    end = source.index('static int shell_spi2swap(', source.index('static int spi2swap_run'))
     harness = out / 'block2_host.c'
     harness.write_text(HARNESS.replace('/* PRODUCTION_COMMAND */', source[start:end]), encoding='utf-8')
     ELF = out / 'block2_host.elf'

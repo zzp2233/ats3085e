@@ -22,49 +22,52 @@ const int _k_neg_eagain = -EAGAIN;    /* 真正的常量定义，声明和汇编
 #ifdef CONFIG_ERRNO
 
 #ifdef CONFIG_ERRNO_IN_TLS
-__thread int z_errno_var;    /* ERRNO_IN_TLS 分支为每线程各保留一个 errno 变量，初始清零。 */
+    __thread int z_errno_var;    /* ERRNO_IN_TLS 分支为每线程各保留一个 errno 变量，初始清零。 */
 #else
 
 #ifdef CONFIG_USERSPACE
 
 /**
-  * @brief  返回当前线程的 errno 存储地址。
-  * @param  无。
-  * @retval 可读写 int 地址，归当前线程所有，不转移内存所有权。
-  * @note   仅启用 ERRNO 且不把 errno 放在线程局部存储时编译；USERSPACE 分支使用栈内局部数据，其他分支使用控制块成员。
-  */
+ * @brief    返回当前线程的 errno 存储地址。
+ * @param    无。
+ * @retval   可读写 int 地址，归当前线程所有，不转移内存所有权。
+ * @note     仅启用 ERRNO 且不把 errno 放在线程局部存储时编译；USERSPACE 分支使用栈内局部数据，其他分支使用控制块成员。
+ */
 int *z_impl_z_errno(void)
 {
-	/* 用户态局部数据在建栈时放到用户可访问栈区的低地址一端，
-	 * 使线程可以直接读写自己的 errno，而不用为每次访问切换上下文。
-	 */
-	return &_current->userspace_local_data->errno_var;    /* USERSPACE 分支的可访问 errno 区，线程可直接读写。 */
+    /* 用户态局部数据在建栈时放到用户可访问栈区的低地址一端，
+     * 使线程可以直接读写自己的 errno，而不用为每次访问切换上下文。
+     * USERSPACE 分支的可访问 errno 区，线程可直接读写。 */
+    return &_current->userspace_local_data->errno_var;
 }
 
 /**
-  * @brief  提供用户系统调用访问当前线程 errno 的包装。
-  * @param  无。
-  * @retval 与 z_impl_z_errno 相同的当前线程 errno 地址。
-  * @note   仅 USERSPACE 分支；无用户参数需要校验，不分配存储。
-  */
+ * @brief    提供用户系统调用访问当前线程 errno 的包装。
+ * @param    无。
+ * @retval   与 z_impl_z_errno 相同的当前线程 errno 地址。
+ * @note     仅 USERSPACE 分支；无用户参数需要校验，不分配存储。
+ */
 static inline int *z_vrfy_z_errno(void)
 {
-	return z_impl_z_errno();    /* 校验包装委托实现，返回本线程地址，不接收用户输入。 */
+    /* 校验包装委托实现，返回本线程地址，不接收用户输入。 */
+    return z_impl_z_errno();
 }
+
 /* 系统调用编组源由构建生成，只通过 include 使用，不改动生成内容。 */
 #include <syscalls/z_errno_mrsh.c>
 
 #else
 
 /**
-  * @brief  返回当前线程的 errno 存储地址。
-  * @param  无。
-  * @retval 可读写 int 地址，归当前线程所有，不转移内存所有权。
-  * @note   仅启用 ERRNO 且不把 errno 放在线程局部存储时编译；USERSPACE 分支使用栈内局部数据，其他分支使用控制块成员。
-  */
+ * @brief    返回当前线程的 errno 存储地址。
+ * @param    无。
+ * @retval   可读写 int 地址，归当前线程所有，不转移内存所有权。
+ * @note     仅启用 ERRNO 且不把 errno 放在线程局部存储时编译；USERSPACE 分支使用栈内局部数据，其他分支使用控制块成员。
+ */
 int *z_impl_z_errno(void)
 {
-	return &_current->errno_var;    /* 无用户态分支直接使用线程控制块内的 errno 字段。 */
+    /* 无用户态分支直接使用线程控制块内的 errno 字段。 */
+    return &_current->errno_var;
 }
 #endif    /* CONFIG_USERSPACE */
 

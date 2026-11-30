@@ -1,3 +1,4 @@
+# 运行实际 ARM 环形 RX 驱动，模拟有限长度 TX，以及硬件的半传输和整传输事件。
 """Production ARM circular RX driver, finite TX and hardware HF/TC model."""
 from pathlib import Path
 import argparse
@@ -88,9 +89,9 @@ class Model(old.Model):
         if address==SPI+4 and value==0xb00:self.pending_status=self.read(SPI+4)&~value
         if (address==SPI+4 and value==0x50 and self.drain_trigger is not None and
                 self.get('hardware_blocks')>self.drain_last_block):
-            # TX/wire finished, but the last eight RX bytes are still in FIFO.
-            # Deliver their DMA completion at a selected later CPU MMIO read,
-            # independently of dma_get_status(), as real hardware can do.
+            # TX 与线上的时钟已经结束，最后 8 个 RX 字节仍在 FIFO 中。
+            # 在随后指定的一次 CPU 寄存器读取时触发 DMA 完成，
+            # 其时机独立于 dma_get_status()，可模拟外设和 CPU 各自推进的情况。
             self.drain_last_block=self.get('hardware_blocks')
             self.drain_final=(self.read(DMA),self.read(DMA+0x11c))
             pending,remaining=self.drain_final
@@ -102,8 +103,8 @@ class Model(old.Model):
         super().on_write(uc,access,address,size,value,data)
     def on_read(self,uc,access,address,size,value,data):
         if self.drain_final is not None and address==self.drain_trigger:
-            # Hooks run before the load; finish after this instruction so the
-            # CPU keeps the pre-completion value that it actually sampled.
+            # 钩子在加载指令执行前触发；等该指令执行完才标记完成，
+            # 让 CPU 本次读取得到完成事件之前的采样值。
             self.drain_due=True
     def on_code(self,uc,addr,size,data):
         if self.pending_status is not None:
@@ -223,9 +224,9 @@ if __name__=='__main__':
     h=h[:lo]+CONFIG+h[hi:]+EXTRA
     source=out/'circular_master.c';source.write_text(h,encoding='utf-8');old.ELF=out/'circular_master.elf'
     compiler=Path('D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/app_tools/cross_tools/gcc-arm-none-eabi/bin/arm-none-eabi-gcc.exe')
-    # Unicorn 2.1.4's memory-write hook can leak Thumb IT state across a
-    # function return. Disable if-conversion in this optional model only;
-    # production sources and SDK compiler flags are not changed.
+    # Unicorn 2.1.4 的内存写钩子可能让 Thumb IT 状态延续到函数返回之后。
+    # 此可选模型单独禁用条件转换优化；
+    # 产品源码及 SDK 构建的编译选项仍按原工程执行。
     model_flags=['-fno-if-conversion','-fno-if-conversion2'] if a.opt=='Os' else []
     subprocess.run([str(compiler),'-mcpu=cortex-m4','-mthumb','-'+a.opt,'-Wall','-Wextra','-Werror',
         '-fno-builtin','-ffunction-sections','-fdata-sections','-nostdlib','-Wl,--gc-sections']+model_flags+

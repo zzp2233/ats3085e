@@ -17,17 +17,28 @@
 /* 设备开关：1纳入对应实例及板级GPIO配置，0不配置该外设；名称用于device_get_binding检索。
  * 关闭外设不代表其所有资源必然空闲，仍须检查其他复用表和低功耗表。 */
 #define CONFIG_GPIO_A							1
-#define CONFIG_GPIO_A_NAME      			"GPIOA"    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
-#define CONFIG_GPIO_B							1
-#define CONFIG_GPIO_B_NAME      			"GPIOB"    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
-#define CONFIG_GPIO_C							1
-#define CONFIG_GPIO_C_NAME      			"GPIOC"    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
-#define CONFIG_WIO      						1
-#define CONFIG_WIO_NAME         			"WIO"    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
-#define CONFIG_EXTEND_GPIO						0
-#define CONFIG_EXTEND_GPIO_NAME             "GPIOD"    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
 
-#define CONFIG_GPIO_PIN2NAME(x)          (((x) < 32) ? CONFIG_GPIO_A_NAME : (((x) < 64) ? CONFIG_GPIO_B_NAME : CONFIG_GPIO_C_NAME))    /* 按绝对GPIO编号选设备名：0～31为A组，32～63为B组，其余为C组；调用者仍须保证编号有效。 */
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_GPIO_A_NAME      			"GPIOA"
+#define CONFIG_GPIO_B							1
+
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_GPIO_B_NAME      			"GPIOB"
+#define CONFIG_GPIO_C							1
+
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_GPIO_C_NAME      			"GPIOC"
+#define CONFIG_WIO      						1
+
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_WIO_NAME         			"WIO"
+#define CONFIG_EXTEND_GPIO						0
+
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_EXTEND_GPIO_NAME             "GPIOD"
+
+/* 按绝对GPIO编号选设备名：0～31为A组，32～63为B组，其余为C组；调用者仍须保证编号有效。 */
+#define CONFIG_GPIO_PIN2NAME(x)          (((x) < 32) ? CONFIG_GPIO_A_NAME : (((x) < 64) ? CONFIG_GPIO_B_NAME : CONFIG_GPIO_C_NAME))
 
 #define CONFIG_SPI_FLASH_0						1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SPI_FLASH_NAME      			"spi_flash"
@@ -37,7 +48,9 @@
 #define CONFIG_SPI_FLASH_2_NAME      		"spi_flash_2"
 #define CONFIG_SIM_FLASH                        1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SIM_FLASH_NAME               "sim_flash"
-#define CONFIG_ACTLOG_STORAGE_NAME           CONFIG_SPI_FLASH_NAME    /* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+
+/* 设备绑定或存储选择使用的名称；须与注册实例一致。 */
+#define CONFIG_ACTLOG_STORAGE_NAME           CONFIG_SPI_FLASH_NAME
 
 #define CONFIG_SPINAND_3                    	0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SPINAND_FLASH_NAME      	    "spinand"
@@ -75,8 +88,12 @@
 
 #define CONFIG_SPI_1           					0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SPI_1_NAME      				"SPI_1"
-#define CONFIG_SPI_2                            1                    /* 此板头直接定义 SPI2 开关。应用命令表用 IS_ENABLED(CONFIG_SPI_2) 判断是否编入相关子命令。 */
-#define CONFIG_SPI_2_NAME      				"SPI_2"      /* 设备注册名，与应用获取 SPI2 控制器的名称一致。 */
+
+/* 此板头直接定义 SPI2 开关。应用命令表用 IS_ENABLED(CONFIG_SPI_2) 判断是否编入相关子命令。 */
+#define CONFIG_SPI_2                            1
+
+/* 设备注册名，与应用获取 SPI2 控制器的名称一致。 */
+#define CONFIG_SPI_2_NAME      				"SPI_2"
 #define CONFIG_SPI_3           					0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SPI_3_NAME      				"SPI_3"
 
@@ -90,14 +107,19 @@
 #define CONFIG_SPIMT_1           				0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_SPIMT_1_NAME      			"SPIMT_1"
 
-
 #define CONFIG_AUDIO_DAC_0                      1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_AUDIO_DAC_0_NAME             "DAC_0"
-#define CONFIG_AUDIO_ADC_0						          1    /* 对应板级设备开关：1配置该实例，0不启用。 */
+
+/* 对应板级设备开关：1配置该实例，0不启用。 */
+#define CONFIG_AUDIO_ADC_0						          1
 #define CONFIG_AUDIO_ADC_0_NAME             "ADC_0"
-#define CONFIG_AUDIO_I2STX_0					          0    /* 对应板级设备开关：1配置该实例，0不启用。 */
+
+/* 对应板级设备开关：1配置该实例，0不启用。 */
+#define CONFIG_AUDIO_I2STX_0					          0
 #define CONFIG_AUDIO_I2STX_0_NAME           "I2STX_0"
-#define CONFIG_AUDIO_I2SRX_0					          0    /* 对应板级设备开关：1配置该实例，0不启用。 */
+
+/* 对应板级设备开关：1配置该实例，0不启用。 */
+#define CONFIG_AUDIO_I2SRX_0					          0
 #define CONFIG_AUDIO_I2SRX_0_NAME           "I2SRX_0"
 #define CONFIG_AUDIO_SPDIFRX_0					0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_AUDIO_SPDIFRX_0_NAME         "SPDIFRX_0"
@@ -192,7 +214,8 @@
 #define CONFIG_SPI_1_RXDMA_CHAN  0xff    /* DMA通道选择；0xff由驱动申请动态通道。 */
 #define CONFIG_SPI_1_DMA_ID    8
 
-#define CONFIG_SPI_2_USE_DMA   0         /* 普通 SPI API 使用 CPU FIFO，专用有限帧和循环 PDMA 入口另行申请通道。 */
+/* 普通 SPI API 使用 CPU FIFO，专用有限帧和循环 PDMA 入口另行申请通道。 */
+#define CONFIG_SPI_2_USE_DMA   0
 #define CONFIG_SPI_2_TXDMA_CHAN  0xff    /* 普通 DMA 配置中 0xff 代表从空闲池申请 TX 通道。 */
 #define CONFIG_SPI_2_RXDMA_CHAN  0xff    /* 普通 DMA 配置中 0xff 代表从空闲池申请 RX 通道。 */
 #define CONFIG_SPI_2_DMA_ID    9         /* SPI2 的 PDMA 外设请求槽号，发送和接收方向共用此编号。 */
@@ -303,38 +326,36 @@ spi nor flash配置
 */
 #define CONFIG_SPI_FLASH_CHIP_SIZE      0x2000000    /* NOR Flash容量，单位字节，当前32 MiB。 */
 #define CONFIG_SPI_FLASH_BUS_WIDTH      4            /* NOR总线数据线数，当前四线。 */
-#define CONFIG_SPI_FLASH_DELAY_CHAIN    (28)  //每档0.25 ns
-#define CONFIG_SPI_FLASH_NO_IRQ_LOCK    1      /* NOR访问的中断锁配置开关，1选择不加该锁。 */
-#define CONFIG_SPI_FLASH_FREQ_MHZ    	100    /* NOR请求时钟，单位MHz。 */
+#define CONFIG_SPI_FLASH_DELAY_CHAIN    (28)         //每档0.25 ns
+#define CONFIG_SPI_FLASH_NO_IRQ_LOCK    1            /* NOR访问的中断锁配置开关，1选择不加该锁。 */
+#define CONFIG_SPI_FLASH_FREQ_MHZ    	100          /* NOR请求时钟，单位MHz。 */
 
 //#define CONFIG_SPI0_NOR_DTR_MODE
 //#define CONFIG_SPI0_NOR_QPI_MODE
 #define CONFIG_SPI_XIP_READ                /* 启用外部Flash的XIP地址读取路径。 */
 #define CONFIG_SPI_XIP_VADDR 0x12000000    /*XIP映射最多32 MB，可按地址直接读取外部Flash*/
 
-
-
 /*
 spi nand flash配置
 */
-#define CONFIG_SPINAND_USE_SPICONTROLER     3         /* SPI NAND所用普通SPI控制器编号。 */
-#define CONFIG_SPINAND_FLASH_BUS_WIDTH      4         /* NAND总线线数。 */
+#define CONFIG_SPINAND_USE_SPICONTROLER     3     /* SPI NAND所用普通SPI控制器编号。 */
+#define CONFIG_SPINAND_FLASH_BUS_WIDTH      4     /* NAND总线线数。 */
 #define CONFIG_SPINAND_FLASH_FREQ_MHZ    	96    /* NAND请求时钟，单位MHz。 */
 
 /*
 mmc板级配置
 */
-
 #define CONFIG_MMC_0_BUS_WIDTH      4    /* 总线数据线数。 */
 #define CONFIG_MMC_0_CLKSEL         0    /*取0或1，须与引脚配置选择一致*/
 #define CONFIG_MMC_0_DATA_REG_WIDTH 4
 
-#define CONFIG_MMC_0_USE_GPIO_IRQ   0                     /* 1使用GPIO中断辅助卡检测，0关闭该方案。 */
-#define CONFIG_MMC_0_GPIO_IRQ_DEV   CONFIG_GPIO_A_NAME    /*选择GPIOA、GPIOB或GPIOC设备名*/
-#define CONFIG_MMC_0_GPIO_IRQ_NUM   10                    /*GPIOA组内第10脚*/
-#define CONFIG_MMC_0_GPIO_IRQ_FLAG  0                     /*0为高电平有效，1为低电平有效*/
-#define CONFIG_MMC_0_ENABLE_SDIO_IRQ 0                    /* 1使能SD0的SDIO中断 */
+#define CONFIG_MMC_0_USE_GPIO_IRQ   0    /* 1使用GPIO中断辅助卡检测，0关闭该方案。 */
 
+/*选择GPIOA、GPIOB或GPIOC设备名*/
+#define CONFIG_MMC_0_GPIO_IRQ_DEV   CONFIG_GPIO_A_NAME
+#define CONFIG_MMC_0_GPIO_IRQ_NUM   10    /*GPIOA组内第10脚*/
+#define CONFIG_MMC_0_GPIO_IRQ_FLAG  0     /*0为高电平有效，1为低电平有效*/
+#define CONFIG_MMC_0_ENABLE_SDIO_IRQ 0    /* 1使能SD0的SDIO中断 */
 
 #define CONFIG_MMC_1_BUS_WIDTH      4    /* 总线数据线数。 */
 #define CONFIG_MMC_1_CLKSEL         0
@@ -354,7 +375,6 @@ sd板级配置
 */
 #define CONFIG_SD_MMC_DEV           CONFIG_MMC_0_NAME    /*选择MMC0或MMC1设备名*/
 
-
 /*
 uart板级配置
 */
@@ -366,7 +386,6 @@ uart板级配置
 pwm板级配置
 */
 #define CONFIG_PWM_CYCLE     8000    /* PWM周期配置值，按PWM驱动时钟周期计。 */
-
 
 /*
 I2C板级配置
@@ -386,7 +405,6 @@ I2C板级配置
 /*
 SPI板级配置
 */
-
 /*
 I2CMT配置
 */
@@ -394,12 +412,9 @@ I2CMT配置
 
 #define CONFIG_I2CMT_1_CLK_FREQ  400000    /* 总线请求频率，单位Hz。 */
 
-
-
 /*
 SPIMT配置
 */
-
 /*
 tp板级配置
 */
@@ -411,7 +426,6 @@ tp板级配置
 /*
 audio板级配置
 */
-
 /**
  * DAC工作模式须匹配PCB模拟输出接线。
  * - 0: 单端非直驱模式
@@ -584,43 +598,39 @@ audio板级配置
 #define CONFIG_AUDIO_I2STX_0_TX_DELAY           (0)
 
 /**
-*   PCM模式使能
-*   选择PCM或I2S接口
-*   0：禁用PCM，启用I2S
-*   1：启用PCM，禁用I2S
-*/
+ *   PCM模式使能
+ *   选择PCM或I2S接口
+ *   0：禁用PCM，启用I2S
+ *   1：启用PCM，禁用I2S
+ */
 #define CONFIG_AUDIO_PCMTX_0_EN                    (0)
 
 /**
-*   first PCM模式使能
-*   PCM帧格式选择
-*   0: 短帧
-*   1: 长帧
-*/
+ *   first PCM模式使能
+ *   PCM帧格式选择
+ *   0: 短帧
+ *   1: 长帧
+ */
 #define CONFIG_AUDIO_PCMTX_0_FORMART               (1)
 
 /**
-*   first PCM模式使能
-*   PCM时隙数选择
-*   0: 1个时隙
-*   1: 2个时隙
-*   2: 4个时隙
-*   3: 8个时隙
-*/
+ *   first PCM模式使能
+ *   PCM时隙数选择
+ *   0: 1个时隙
+ *   1: 2个时隙
+ *   2: 4个时隙
+ *   3: 8个时隙
+ */
 #define CONFIG_AUDIO_PCMTX_0_SLOT                    (1)
-
 
 /********************************** SPDIFTX 配置 **********************************/
 
 /* 1使用I2STX时钟的二分频作为SPDIFTX时钟源。 */
 #define CONFIG_AUDIO_SPDIFTX_0_CLK_I2STX_DIV2       (0)
 
-
 /********************************** ADC 配置 **********************************/
 /* DMA交织模式使用的SRAM结束地址 */
 #define AUDIO_IN_DMA_RESERVED_ADDRESS           (0x02000000)
-
-
 
 /**
  * ADC通道0高通滤波器自动稳定时间选择。
@@ -788,31 +798,30 @@ audio板级配置
 #define CONFIG_AUDIO_I2SRX_0_CLK_FROM_I2STX     (0)
 
 /**
-*   PCM模式使能
-*   选择PCM或I2S接口
-*   0：禁用PCM，启用I2S
-*   1：启用PCM，禁用I2S
-*/
+ *   PCM模式使能
+ *   选择PCM或I2S接口
+ *   0：禁用PCM，启用I2S
+ *   1：启用PCM，禁用I2S
+ */
 #define CONFIG_AUDIO_PCMRX_0_EN                    (0)
 
 /**
-*   first PCM模式使能
-*   PCM帧格式选择
-*   0: 长帧
-*   1: 短帧
-*/
+ *   first PCM模式使能
+ *   PCM帧格式选择
+ *   0: 长帧
+ *   1: 短帧
+ */
 #define CONFIG_AUDIO_PCMRX_0_FORMART               (1)
 
 /**
-*   first PCM模式使能
-*   PCM时隙数选择
-*   0: 1个时隙
-*   1: 2个时隙
-*   2: 4个时隙
-*   3: 8个时隙
-*/
+ *   first PCM模式使能
+ *   PCM时隙数选择
+ *   0: 1个时隙
+ *   1: 2个时隙
+ *   2: 4个时隙
+ *   3: 8个时隙
+ */
 #define CONFIG_AUDIO_PCMRX_0_SLOT                    (1)
-
 
 /********************************** SPDIFRX 配置 **********************************/
 
@@ -864,9 +873,9 @@ audio板级配置
  */
 #define CONFIG_PANEL_PORT_TYPE		PANEL_PORT_QSPI    /* 面板总线使用QSPI接口。 */
 #define CONFIG_PANEL_PORT_CS		(0)                /* 面板片选索引。 */
-#define CONFIG_PANEL_PORT_SPI_CPOL  (1)                    /* 面板时钟空闲极性。 */
-#define CONFIG_PANEL_PORT_SPI_CPHA  (1)                    /* 面板采样相位。 */
-#define CONFIG_PANEL_PORT_SPI_DUAL_LANE	(1)                /* 面板双数据线传输开关。 */
+#define CONFIG_PANEL_PORT_SPI_CPOL  (1)                /* 面板时钟空闲极性。 */
+#define CONFIG_PANEL_PORT_SPI_CPHA  (1)                /* 面板采样相位。 */
+#define CONFIG_PANEL_PORT_SPI_DUAL_LANE	(1)            /* 面板双数据线传输开关。 */
 /* 可选AHB时钟除数：1、2、4、8 */
 #define CONFIG_PANEL_PORT_SPI_AHB_CLK_DIVISION (2)
 /* 面板物理水平像素数 */
@@ -887,17 +896,20 @@ audio板级配置
 
 /* 亮度范围0～255 */
 #define CONFIG_PANEL_BRIGHTNESS		(255)
-#define CONFIG_PANEL_AOD_BRIGHTNESS (128)        /* AOD常亮显示亮度，范围与普通亮度一致。 */
+#define CONFIG_PANEL_AOD_BRIGHTNESS (128)    /* AOD常亮显示亮度，范围与普通亮度一致。 */
 #define CONFIG_PANEL_TE_SCANLINE	(300)    /* TE同步扫描线位置，单位行。 */
 
 /* 由面板材料等原因引入的固定像素偏移 */
 #define CONFIG_PANEL_FIX_OFFSET_X (6)
 #define CONFIG_PANEL_FIX_OFFSET_Y (0)
-/* 向上层报告的逻辑显示区域 */
-#define CONFIG_PANEL_HOR_RES	(CONFIG_PANEL_TIMING_HACTIVE)    /* 上报水平逻辑分辨率，单位像素。 */
-#define CONFIG_PANEL_VER_RES	(CONFIG_PANEL_TIMING_VACTIVE)    /* 上报垂直逻辑分辨率，单位像素。 */
-#define CONFIG_PANEL_OFFSET_X	(0)                              /* 逻辑区域水平起始偏移，单位像素。 */
-#define CONFIG_PANEL_OFFSET_Y	(0)                              /* 逻辑区域垂直起始偏移，单位像素。 */
+/* 向上层报告的逻辑显示区域
+ * 上报水平逻辑分辨率，单位像素。 */
+#define CONFIG_PANEL_HOR_RES	(CONFIG_PANEL_TIMING_HACTIVE)
+
+/* 上报垂直逻辑分辨率，单位像素。 */
+#define CONFIG_PANEL_VER_RES	(CONFIG_PANEL_TIMING_VACTIVE)
+#define CONFIG_PANEL_OFFSET_X	(0)    /* 逻辑区域水平起始偏移，单位像素。 */
+#define CONFIG_PANEL_OFFSET_Y	(0)    /* 逻辑区域垂直起始偏移，单位像素。 */
 /* 1表示圆形面板 */
 #define CONFIG_PANEL_ROUND_SHAPE	(1)
 /* 静电异常ESD检查周期，单位毫秒 */
@@ -907,22 +919,22 @@ audio板级配置
  * 位置及尺寸都必须为偶数；#if 0保留七区域方案，当前采用三个区域。 */
 #if 0
 #define CONFIG_PANEL_FULL_SCREEN_OPT_AREA \
-	{ \
-		{ 124 - CONFIG_PANEL_OFFSET_X,   0 - CONFIG_PANEL_OFFSET_Y, 341 - CONFIG_PANEL_OFFSET_X,  27 - CONFIG_PANEL_OFFSET_Y }, \
-		{  68 - CONFIG_PANEL_OFFSET_X,  28 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X,  67 - CONFIG_PANEL_OFFSET_Y }, \
-		{  28 - CONFIG_PANEL_OFFSET_X,  68 - CONFIG_PANEL_OFFSET_Y, 437 - CONFIG_PANEL_OFFSET_X, 123 - CONFIG_PANEL_OFFSET_Y }, \
-		{   0 - CONFIG_PANEL_OFFSET_X, 124 - CONFIG_PANEL_OFFSET_Y, 465 - CONFIG_PANEL_OFFSET_X, 341 - CONFIG_PANEL_OFFSET_Y }, \
-		{  28 - CONFIG_PANEL_OFFSET_X, 342 - CONFIG_PANEL_OFFSET_Y, 437 - CONFIG_PANEL_OFFSET_X, 397 - CONFIG_PANEL_OFFSET_Y }, \
-		{  68 - CONFIG_PANEL_OFFSET_X, 398 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X, 437 - CONFIG_PANEL_OFFSET_Y }, \
-		{ 124 - CONFIG_PANEL_OFFSET_X, 438 - CONFIG_PANEL_OFFSET_Y, 341 - CONFIG_PANEL_OFFSET_X, 465 - CONFIG_PANEL_OFFSET_Y }, \
-	}
+    { \
+        { 124 - CONFIG_PANEL_OFFSET_X,   0 - CONFIG_PANEL_OFFSET_Y, 341 - CONFIG_PANEL_OFFSET_X,  27 - CONFIG_PANEL_OFFSET_Y }, \
+        {  68 - CONFIG_PANEL_OFFSET_X,  28 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X,  67 - CONFIG_PANEL_OFFSET_Y }, \
+        {  28 - CONFIG_PANEL_OFFSET_X,  68 - CONFIG_PANEL_OFFSET_Y, 437 - CONFIG_PANEL_OFFSET_X, 123 - CONFIG_PANEL_OFFSET_Y }, \
+        {   0 - CONFIG_PANEL_OFFSET_X, 124 - CONFIG_PANEL_OFFSET_Y, 465 - CONFIG_PANEL_OFFSET_X, 341 - CONFIG_PANEL_OFFSET_Y }, \
+        {  28 - CONFIG_PANEL_OFFSET_X, 342 - CONFIG_PANEL_OFFSET_Y, 437 - CONFIG_PANEL_OFFSET_X, 397 - CONFIG_PANEL_OFFSET_Y }, \
+        {  68 - CONFIG_PANEL_OFFSET_X, 398 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X, 437 - CONFIG_PANEL_OFFSET_Y }, \
+        { 124 - CONFIG_PANEL_OFFSET_X, 438 - CONFIG_PANEL_OFFSET_Y, 341 - CONFIG_PANEL_OFFSET_X, 465 - CONFIG_PANEL_OFFSET_Y }, \
+    }
 #else
 #define CONFIG_PANEL_FULL_SCREEN_OPT_AREA \
-	{ \
-		{ 68 - CONFIG_PANEL_OFFSET_X,   0 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X,  67 - CONFIG_PANEL_OFFSET_Y }, \
-		{  0 - CONFIG_PANEL_OFFSET_X,  68 - CONFIG_PANEL_OFFSET_Y, 465 - CONFIG_PANEL_OFFSET_X, 397 - CONFIG_PANEL_OFFSET_Y }, \
-		{ 68 - CONFIG_PANEL_OFFSET_X, 398 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X, 465 - CONFIG_PANEL_OFFSET_Y }, \
-	}
+    { \
+        { 68 - CONFIG_PANEL_OFFSET_X,   0 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X,  67 - CONFIG_PANEL_OFFSET_Y }, \
+        {  0 - CONFIG_PANEL_OFFSET_X,  68 - CONFIG_PANEL_OFFSET_Y, 465 - CONFIG_PANEL_OFFSET_X, 397 - CONFIG_PANEL_OFFSET_Y }, \
+        { 68 - CONFIG_PANEL_OFFSET_X, 398 - CONFIG_PANEL_OFFSET_Y, 397 - CONFIG_PANEL_OFFSET_X, 465 - CONFIG_PANEL_OFFSET_Y }, \
+    }
 #endif
 
 /*
@@ -931,11 +943,9 @@ audio板级配置
 #define CONFIG_TPKEY_I2C_NAME		CONFIG_I2C_1_NAME    /* 触摸通信使用I2C1设备。 */
 #define CONFIG_TPKEY_LOWPOWER		(1)                  /* 触摸低功耗支持开关。 */
 
-
 /*
 PMU配置
 */
-
 /* 1使能电源键短按检测。 */
 #define CONFIG_PMU_ONOFF_SHORT_DETECT            (1)
 
@@ -1016,7 +1026,8 @@ PMUADC配置
 /* 1在关机时备份时间 */
 #define CONFIG_PM_BACKUP_TIME_FUNCTION_EN        (1)
 
-#define CONFIG_PM_BACKUP_TIME_NVRAM_ITEM_NAME    "PM_BAK_TIME"    /* 时间备份使用的NVRAM键名，字符串保持原值。 */
+/* 时间备份使用的NVRAM键名，字符串保持原值。 */
+#define CONFIG_PM_BACKUP_TIME_NVRAM_ITEM_NAME    "PM_BAK_TIME"
 
 /*
 ADCKEY配置
@@ -1057,8 +1068,9 @@ ONOFFKEY配置
 /* 电源按键采样滤波的连续稳定次数 */
 #define CONFIG_ONOFFKEY_SAMPLE_FILTER_CNT              (3)
 
-/* 上报的电源按键键值 */
-#define CONFIG_ONOFFKEY_USER_KEYCODE                   (1)    /* input_dev.h中的KEY_POWER键码 */
+/* 上报的电源按键键值
+ * input_dev.h中的KEY_POWER键码 */
+#define CONFIG_ONOFFKEY_USER_KEYCODE                   (1)
 
 /*
 GPIOKEY配置
@@ -1075,8 +1087,9 @@ GPIOKEY配置
 /* GPIO按下时的有效电平 */
 #define CONFIG_GPIOKEY_PRESSED_VOLTAGE_LEVEL           (1)
 
-/* 上报的GPIO按键键值 */
-#define CONFIG_GPIOKEY_USER_KEYCODE                    (9)    /* input_dev.h中的KEY_TBD键码 */
+/* 上报的GPIO按键键值
+ * input_dev.h中的KEY_TBD键码 */
+#define CONFIG_GPIOKEY_USER_KEYCODE                    (9)
 
 /*
 RTC配置
@@ -1095,11 +1108,9 @@ RTC配置
 /*
 Watchdog配置
 */
-
 /*
 Battery配置
 */
-
 /* 电池电压调试输出间隔，单位秒。 */
 #define CONFIG_BATTERY_DEBUG_INTERVAL_SEC        (60)
 
@@ -1122,6 +1133,5 @@ Battery配置
 #define CONFIG_EXT_CHARGER_ISR_GPIO		GPIO_CFG_MAKE(CONFIG_WIO_NAME, 1, GPIO_ACTIVE_LOW, 1)    // WIO1
 
 #endif
-
 
 #endif    /* __BOARD_CFG_H */

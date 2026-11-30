@@ -1,3 +1,4 @@
+# P3 设备上传控制工具。PC 为 init 签名，3085E 生成数据，503 执行 PUT。upload 按串口 ACK 推进，核对板端记录和服务端进度后才提交完成；complete 可对既有会话单独对账。签名 URL 原样传递，板端证书校验保持启用。
 """P3 lifeiot session preparation, board PUT orchestration, and completion.
 
 PC signs init; 3085E generates the body and 503 performs the actual PUT.
@@ -67,7 +68,7 @@ def generated_metadata(length, local_id, recorded_at):
         raise ValueError("single-part generated test length must be 1..4194304")
     if not isinstance(local_id, str) or not re.fullmatch(r"[0-9]{14}", local_id):
         raise ValueError("localFileId must be a stable 14-digit timestamp")
-    # Exact reference firmware algorithm: head100 + tail100 (no overlap) + LE32.
+    # 与参考固件一致：取头尾各至多 100 字节，两段不重叠，末尾追加四字节小端长度。
     head = b""
     tail = b""
     digest = hashlib.sha256()
@@ -84,7 +85,7 @@ def generated_metadata(length, local_id, recorded_at):
         "fileMd5": hashlib.md5(sample + struct.pack("<I", length)).hexdigest(),
         "fileSize": length,
         "durationMs": 0,
-        # Be explicit: this probe is generated binary, not a real recording.
+        # 此探针生成测试二进制正文，元数据中明确标记其来源。
         "audioFormat": "bin",
         "contentType": "application/octet-stream",
         "originalFileName": "P3-generated-not-audio-" + local_id + ".bin",
@@ -97,7 +98,7 @@ def generated_metadata(length, local_id, recorded_at):
 
 def tls_context(ca_file=None):
     context = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
-    # Match the board's protocol and cipher list, not the PC's TLS 1.3 defaults.
+    # 使用板端支持的协议与密码套件，避免 PC 默认协商 TLS 1.3 而掩盖兼容性问题。
     context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256")
     return context
@@ -122,6 +123,7 @@ def request_post(path, imei, key, payload, ca_file=None):
 
 
 def probe_backend(ca_file=None):
+    # 对指定的参考后端执行只读 TLS 和 HTTP 检查。
     """Read-only TLS/HTTP check against the exact reference backend."""
     connection = http.client.HTTPSConnection(HOST, PORT, timeout=20, context=tls_context(ca_file))
     try:
@@ -166,12 +168,12 @@ def prepare_part(status, raw, total):
     for name, expected in (("partNumber", 1), ("offset", 0), ("length", total)):
         if type(part.get(name)) is not int or part[name] != expected:
             raise ValueError("backend range differs from the generated source")
-    # Reference firmware signs init, not PUT. Server-issued headers take precedence.
+    # 参考固件给 init 签名；PUT 按服务端下发的请求头执行。
     headers = part.get("headers", part.get("uploadHeaders", result.get("uploadHeaders")))
     if headers is None:
         headers = {"Content-Type": "application/octet-stream"}
     request = dict(url=part.get("url"), offset=0, length=total, headers=headers)
-    p3_put_probe.prepare(request)  # Refuse unsupported metadata BEFORE producing commands.
+    p3_put_probe.prepare(request)  # 在生成串口命令前拒绝板端不支持的元数据。
     return request, "PENDING_FIRST_PART"
 
 
@@ -218,6 +220,7 @@ def complete_preflight(result, identity, size):
 
 
 def complete_upload(directory, key, identity, ca_file=None):
+    # 先对账一次，再提交一次 complete。若 POST 的处理结果不确定，交调用方处理，避免重复提交。
     """Reconcile once, then submit complete once. Never retry an ambiguous POST."""
     state = load_state(directory)
     evidence = directory / ("complete-" + str(time.time_ns()))
@@ -344,7 +347,7 @@ def main():
             run(args)
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException,
             subprocess.SubprocessError, KeyboardInterrupt) as error:
-        # Never print raw exceptions: they may contain signed URLs or request data.
+        # 原始异常可能包含签名 URL 或请求数据，仅输出筛选后的诊断信息。
         parser.exit(1, f"Direct test failed ({type(error).__name__}); inspect local response/configuration.\n")
 
 

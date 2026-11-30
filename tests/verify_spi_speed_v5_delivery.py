@@ -1,3 +1,4 @@
+# 校验两端 V5 发布包、记录哈希值并保存本次工作区差异。
 """Verify both V5 packages, record hashes, and preserve this session's changes."""
 from pathlib import Path
 import argparse
@@ -81,13 +82,13 @@ def main():
         tests.append(int(match.group(1)))
     assert tests[0] >= 10 and tests[1] >= 42
 
-    # Protocol has unchanged wire version/length and identical source on both ends.
+    # 核对协议的线上版本及长度，并检查两端协议源码一致。
     protocol = "application/bt_watch_no_psram/src/main/spi_link_swap.h"
     assert (tag / protocol).read_bytes() == (uma / "startup/app_release/demo/spi_link_swap.h").read_bytes()
     p = (tag / protocol).read_text(encoding="utf-8")
     assert "#define SWAP_VER 3u" in p and "#define SWAP_SIZE 256u" in p
 
-    # Known-good historical packages and unrelated source remain byte-identical.
+    # 已知可用的历史发布包和无关源码须逐字节保持一致。
     old = uma / "artifacts/UMA503_SPI_DMA_VALIDATION_V4_ABOOT_20261117.zip"
     assert sha(old.read_bytes()) == "1d5919deb4625d14c86f0fb9fe8ba7718946832395882f7f9a3810796f34e865"
     old_ats = build / "_firmware/ATS3085E_SPI2_hardware_burst_length_20261117.fw"
@@ -148,8 +149,8 @@ def main():
             source = build / "_firmware/bin_orig" / name
         assert source.read_bytes() == payload, name
         members[name] = sha(payload)
-    # SDK post-processing changes the app header. Check executable body before
-    # its proprietary inner container; ATF and inner-source identity checked above.
+    # SDK 后处理会更新应用头，因此在专有内层容器之前核对可执行正文；
+    # ATF 及内层输入的字节一致性已由前面的检查覆盖。
     packed_input = (build / "_firmware/bin_orig/app.bin").read_bytes()
     assert len(packed_input) == (len(zephyr) + 511) // 512 * 512
     assert packed_input[512:len(zephyr)] == zephyr[512:]

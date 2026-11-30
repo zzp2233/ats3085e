@@ -5,7 +5,6 @@
  */
 
 /* 旧路径的兼容头。实际磁盘 API 已移至 storage/disk_access.h；保护宏避免从旧路径多次引入声明。 */
-
 #ifndef ZEPHYR_INCLUDE_DISK_DISK_ACCESS_H_
 #define ZEPHYR_INCLUDE_DISK_DISK_ACCESS_H_
 

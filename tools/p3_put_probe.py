@@ -1,3 +1,4 @@
+# 准备无 SD 卡的 P3 PUT 串口命令，并从板端日志重建回应；本工具不发起网络请求。
 """Prepare no-SD P3 PUT commands and reconstruct board responses. No network I/O."""
 import argparse
 import hashlib
@@ -10,8 +11,8 @@ import zlib
 META_MAX = 3072
 BODY_MAX = 4_800_000
 RESPONSE_MAX = 16384
-# Board UART RX ring is 64 bytes. Keep a whole command plus CRLF below it;
-# 64 metadata bytes encoded as hex made ~150-character paste bursts.
+# 板端 UART RX 环形缓冲为 64 字节，包含 CRLF 的整条命令必须小于该容量。
+# 若把 64 字节元数据一次转成十六进制，粘贴突发可达到约 150 个字符。
 COMMAND_CHUNK_BYTES = 16
 RESERVED = {"host", "content-length", "transfer-encoding", "connection", "expect"}
 
@@ -24,6 +25,7 @@ def generated_chunks(length):
 
 
 def prepare(request):
+    # 输入是服务器批准的首个分片描述，调用方先从完整 init 应答中取出该项。
     """Input is one backend-approved first part, not the full init response."""
     length = request.get("length")
     if type(length) is not int or not 0 < length <= BODY_MAX:
@@ -57,7 +59,7 @@ def prepare(request):
             raise ValueError("header values must be printable ASCII")
         seen.add(lower)
         lines.append(name + ": " + value + "\r\n")
-    # Preserve the URL, including all escaped signature parameters, verbatim.
+    # 原样保留 URL 和所有已经转义的签名参数。
     spec = ("PUT\n" + url + "\n" + "".join(lines)).encode("ascii")
     if len(spec) > META_MAX:
         raise ValueError("URL plus headers exceeds the 3072-byte metadata limit")
@@ -120,7 +122,7 @@ def main():
                 output.write(data)
             print(f"Decoded http={code} bytes={len(data)}; this is not a backend acceptance verdict.")
     except (OSError, ValueError) as error:
-        # JSON exceptions and paths may contain user-provided credentials.
+        # JSON 异常和本地路径可能包含调用方提供的凭据。
         parser.exit(1, f"Probe failed ({type(error).__name__}); check input, limits and output path.\n")
 
 

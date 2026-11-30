@@ -1,3 +1,4 @@
+# 用 ARM 指令执行实际 SPI2 DMA 入口，并模拟 SDK 调用、外设寄存器及时序。运行示例：python tests/test_spi2_dma_v5.py --build-dir artifacts/spi_speed_v5_20261118/tests
 """Run the production SPI2 DMA entry as ARM code with modeled SDK/MMIO.
 
 The SDK calls and peripheral timing are modeled: this is not a hardware test.

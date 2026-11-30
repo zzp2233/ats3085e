@@ -6,12 +6,11 @@
  */
 
 /* 纯预处理工具的公共接口，供 C/C++ 和设备树实现使用。一般 C/C++ 包含 util.h，设备树代码使用本头而不直接依赖内部展开实现。 */
-
 #ifndef ZEPHYR_INCLUDE_SYS_UTIL_MACROS_H_
 #define ZEPHYR_INCLUDE_SYS_UTIL_MACROS_H_
 
 #ifdef __cplusplus
-extern "C" {
+    extern "C" {
 #endif
 
 /**
@@ -37,7 +36,7 @@ extern "C" {
 
 /* 按 set 的真假改写变量 var 的第 bit 位：0 清位，非零置位。var 必须是可写左值，bit 是合法位索引；宏不是原子操作且参数可能重复求值，不能替代锁保护。 */
 #define WRITE_BIT(var, bit, set) \
-	((var) = (set) ? ((var) | BIT(bit)) : ((var) & ~BIT(bit)))
+    ((var) = (set) ? ((var) | BIT(bit)) : ((var) & ~BIT(bit)))
 
 /* 构造低 n 位全为 1 的 unsigned long 掩码，n 为 0 返回 0；本实现先计算 BIT(n)，n 不能等于或超过操作数位宽。 */
 #define BIT_MASK(n) (BIT(n) - 1UL)
@@ -47,26 +46,25 @@ extern "C" {
 
 /* 把配置宏转换为 C 可见常量：config_macro 恰好展开成字面量 1 时为 1，未定义或其他值时为 0。与 #if 不同，if(IS_ENABLED(...)) 两支仍须能被 C 编译器检查；思路沿用 Linux config_enabled。 */
 #define IS_ENABLED(config_macro) Z_IS_ENABLED1(config_macro)
-/* 第一层先展开已有宏，下一层必须看见字面量 1，而不是 (1) 或求值后为 1 的算式；不能只依赖普通递归展开。 */
-
-/* 根据 _flag 是否恰好展开成字面量 1 选择 _if_1_code 或 _else_code。两段代码必须用括号包住以保护其中逗号，展开后去掉外层括号。例如 COND_CODE_1(CONFIG_FLAG, (uint32_t x;), (there_is_no_flag();)) 就地选择一段；预处理算式即使数学值为 1 也不能代替字面量。 */
+/* 第一层先展开已有宏，下一层必须看见字面量 1，而不是 (1) 或求值后为 1 的算式；不能只依赖普通递归展开。
+ * 根据 _flag 是否恰好展开成字面量 1 选择 _if_1_code 或 _else_code。两段代码必须用括号包住以保护其中逗号，展开后去掉外层括号。例如 COND_CODE_1(CONFIG_FLAG, (uint32_t x;), (there_is_no_flag();)) 就地选择一段；预处理算式即使数学值为 1 也不能代替字面量。 */
 #define COND_CODE_1(_flag, _if_1_code, _else_code) \
-	Z_COND_CODE_1(_flag, _if_1_code, _else_code)
+    Z_COND_CODE_1(_flag, _if_1_code, _else_code)
 
 /* 与 COND_CODE_1 相同，但检查 _flag 是否恰好展开成字面量 0；成立展开 _if_0_code，否则展开 _else_code，两段均须括号包裹。 */
 #define COND_CODE_0(_flag, _if_0_code, _else_code) \
-	Z_COND_CODE_0(_flag, _if_0_code, _else_code)
+    Z_COND_CODE_0(_flag, _if_0_code, _else_code)
 
 /* _flag 定义且恰好展开成字面量 1 时插入括号内的 _code，其他情况展开为空；相当于 COND_CODE_1 的空否则分支。 */
 #define IF_ENABLED(_flag, _code) \
-	COND_CODE_1(_flag, _code, ())
+    COND_CODE_1(_flag, _code, ())
 
 /* 检查宏参数替换序列是否为空：为空得到 1，非空得到 0。参数应以可参与记号拼接的字母或数字开始，不能传 .arg、(arg)、字符串或花括号；主要用于已定义宏，需要时另用 #ifdef。原注释的 true/false 叙述前后相反，应以 IS_EMPTY 名称及底层展开为准。 */
 #define IS_EMPTY(a) Z_IS_EMPTY_(a, 1, 0,)
 
 /* 从变参列表删除空元素；例如 LIST_DROP_EMPTY(,a,b,,d,) 展开为 a,b,d。避免 FOR_EACH 把空项也传给映射宏；实现先过滤，再丢弃辅助首项。 */
 #define LIST_DROP_EMPTY(...) \
-	Z_LIST_DROP_FIRST(FOR_EACH(Z_LIST_NO_EMPTIES, (), __VA_ARGS__))
+    Z_LIST_DROP_FIRST(FOR_EACH(Z_LIST_NO_EMPTIES, (), __VA_ARGS__))
 
 /* 显式的空展开宏，用于表达有意留空的记号位置，也可避免 checkpatch 对行首逗号等写法发出格式告警。 */
 #define EMPTY
@@ -91,47 +89,47 @@ extern "C" {
 
 /* 依次对每个变参调用 F(element)，调用结果间插入 sep。sep 必须用括号包裹以允许逗号，例如 FOR_EACH(F, (;), 4,5,6) 得到 F(4);F(5);F(6)。末项后没有分隔符，内部先反转参数配合展开引擎还原原顺序。 */
 #define FOR_EACH(F, sep, ...) \
-	Z_FOR_EACH(F, sep, REVERSE_ARGS(__VA_ARGS__))
+    Z_FOR_EACH(F, sep, REVERSE_ARGS(__VA_ARGS__))
 
 /* 先删除空变参，再对每个非空元素调用 F，且每次结果后都附加 term。term 必须用括号包裹；与普通 FOR_EACH 的中间分隔符不同，最后也有终止符，空列表则完全不产生内容，便于组合多个数组初始化片段。 */
 #define FOR_EACH_NONEMPTY_TERM(F, term, ...)				\
-	COND_CODE_0(							\
-		/* 先判断过滤后是否已没有非空参数。 */		\
-		NUM_VA_ARGS_LESS_1(LIST_DROP_EMPTY(__VA_ARGS__, _)),	\
-		/* 没有非空参数则展开为空。 */				\
-		(),							\
-		/* 仍有参数时展开下面的映射和终止符。 */				\
-		(/* 对非空参数逐项展开，项间使用指定的终止符。 */		\
-			FOR_EACH(F, term, LIST_DROP_EMPTY(__VA_ARGS__))	\
-			/* 最后再补一个去掉外括号的终止符。 */			\
-			__DEBRACKET term				\
-		))
+    COND_CODE_0(							\
+        /* 先判断过滤后是否已没有非空参数。 */        \
+        NUM_VA_ARGS_LESS_1(LIST_DROP_EMPTY(__VA_ARGS__, _)),	\
+        /* 没有非空参数则展开为空。 */                \
+        (),							\
+        /* 仍有参数时展开下面的映射和终止符。 */                \
+        (    /* 对非空参数逐项展开，项间使用指定的终止符。 */ \
+            FOR_EACH(F, term, LIST_DROP_EMPTY(__VA_ARGS__))	\
+            /* 最后再补一个去掉外括号的终止符。 */            \
+            __DEBRACKET term				\
+        ))
 
 /* 依次调用 F(index, element)，索引从 0 开始；sep 是括号包裹的分隔符，剩余变参为元素列表。例如输入 4,5,6，可生成以 0,1,2 命名并分别赋值的声明。 */
 #define FOR_EACH_IDX(F, sep, ...) \
-	Z_FOR_EACH_IDX(F, sep, REVERSE_ARGS(__VA_ARGS__))
+    Z_FOR_EACH_IDX(F, sep, REVERSE_ARGS(__VA_ARGS__))
 
 /* 依次调用 F(element, fixed_arg)；F 为映射宏，sep 为括号包裹的分隔符，fixed_arg 作为每次调用的第二参数，后续变参为元素列表。比如可生成对同一设备指针的多个函数调用。 */
 #define FOR_EACH_FIXED_ARG(F, sep, fixed_arg, ...) \
-	Z_FOR_EACH_FIXED_ARG(F, sep, fixed_arg, REVERSE_ARGS(__VA_ARGS__))
+    Z_FOR_EACH_FIXED_ARG(F, sep, fixed_arg, REVERSE_ARGS(__VA_ARGS__))
 
 /* 依次调用 F(index, element, fixed_arg)，把从 0 起的索引、当前元素和公共第三参数一并传给 F；sep 必须括号包裹。 */
 #define FOR_EACH_IDX_FIXED_ARG(F, sep, fixed_arg, ...) \
-	Z_FOR_EACH_IDX_FIXED_ARG(F, sep, fixed_arg, REVERSE_ARGS(__VA_ARGS__))
+    Z_FOR_EACH_IDX_FIXED_ARG(F, sep, fixed_arg, REVERSE_ARGS(__VA_ARGS__))
 
 /* 逆序输出全部变参；内部利用遍历引擎与逗号分隔，不计算运行期值。 */
 #define REVERSE_ARGS(...) \
-	Z_FOR_EACH_ENGINE(Z_FOR_EACH_EXEC, (,), Z_BYPASS, _, __VA_ARGS__)
+    Z_FOR_EACH_ENGINE(Z_FOR_EACH_EXEC, (,), Z_BYPASS, _, __VA_ARGS__)
 
 /* 计算变参个数减一；本参数展开表支持最多 64 项，空实参的预处理计数行为不能当成普通容器长度。 */
 #define NUM_VA_ARGS_LESS_1(...) \
-	NUM_VA_ARGS_LESS_1_IMPL(__VA_ARGS__, 63, 62, 61, \
-	60, 59, 58, 57, 56, 55, 54, 53, 52, 51,		 \
-	50, 49, 48, 47, 46, 45, 44, 43, 42, 41,		 \
-	40, 39, 38, 37, 36, 35, 34, 33, 32, 31,		 \
-	30, 29, 28, 27, 26, 25, 24, 23, 22, 21,		 \
-	20, 19, 18, 17, 16, 15, 14, 13, 12, 11,		 \
-	10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, ~)
+    NUM_VA_ARGS_LESS_1_IMPL(__VA_ARGS__, 63, 62, 61, \
+    60, 59, 58, 57, 56, 55, 54, 53, 52, 51,		 \
+    50, 49, 48, 47, 46, 45, 44, 43, 42, 41,		 \
+    40, 39, 38, 37, 36, 35, 34, 33, 32, 31,		 \
+    30, 29, 28, 27, 26, 25, 24, 23, 22, 21,		 \
+    20, 19, 18, 17, 16, 15, 14, 13, 12, 11,		 \
+    10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, ~)
 
 /* 首个变参为接收单参数的映射宏，其余为元素；逐项展开后把结果拼接成一个记号。例如 FOO(x)=item_##x##_ 时，映射 a,b,c 产生 item_a_item_b_item_c_。 */
 #define MACRO_MAP_CAT(...) MACRO_MAP_CAT_(__VA_ARGS__)
@@ -144,7 +142,7 @@ extern "C" {
  */
 
 #ifdef __cplusplus
-}
+    }
 #endif
 
 #endif    /* ZEPHYR_INCLUDE_SYS_UTIL_MACROS_H_ */

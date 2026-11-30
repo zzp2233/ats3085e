@@ -1,3 +1,5 @@
+# 验证预签名 PUT 的 URL、请求头、长度和 CRC 在编码为板端串口命令后仍可完整重建。
+
 import importlib.util
 from pathlib import Path
 import unittest

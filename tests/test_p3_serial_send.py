@@ -1,3 +1,5 @@
+# 用串口替身验证 P3 指令发送与分段 ACK 配对，并检查错误中止和日志脱敏。
+
 import contextlib
 import importlib.util
 import io
@@ -54,7 +56,7 @@ class Port:
         return 1
 
     def read(self, size):
-        # Fragment ACKs to model UART reads.
+        # 将 ACK 切成数段，以模拟 UART 分次读取。
         data, self.reply = self.reply[:7], self.reply[7:]
         return data
 
@@ -125,7 +127,7 @@ class SenderTests(unittest.TestCase):
         good = commands().splitlines()
         for lines in [good[:1]+good[2:],good[:2]+good[1:],good[:-1]+['reboot'],
                       [good[0].replace('begin 28','begin 29')]+good[1:]]:
-            # Ensure mutated length independently of URL size.
+            # 单独改动长度字段，使此断言不依赖 URL 的长度。
             if lines == good:
                 lines = [good[0][:-1]+('0' if good[0][-1]!='0' else '1')]+good[1:]
             with self.assertRaises(ValueError):

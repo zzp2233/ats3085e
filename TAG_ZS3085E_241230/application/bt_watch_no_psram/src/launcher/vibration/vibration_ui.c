@@ -1,4 +1,4 @@
-/* 振动 UI 的呈现接口实现；SPI2 使用 GPIO57 后板级禁用振动设备，因此硬件调用前必须检查设备绑定。模拟器构建只维护 UI 档位，不访问振动硬件。 */
+/* VIB_UI 通过 vibration_view_presenter 提供档位、启停和频率回调。当前板的 board_cfg.h 将 CONFIG_VIBRATOR 设为 0，把 GPIO57 留给 SPI2；界面仍可显示和更新缓存档位。 */
 /*
  * Copyright (c) 2020 Actions Technology Co., Ltd
  *
@@ -18,148 +18,164 @@
 static uint8_t current_level = 0;    /* 当前档位从 LEVEL_1 的索引 0 开始。 */
 
 /**
-  * @brief  查找振动设备，并按当前档位启动 PWM 通道。
-  * @param  无。
-  * @retval 无。
-  * @note   非模拟器分支访问硬件；设备未注册则返回。current_level 必须在 0～LEVEL_NUM-1，本函数未检查索引。
-  */
+ * @brief    根据当前档位启动振动通道。
+ * @param    无。
+ * @retval   无。
+ * @note     由 vibration_view_presenter.start 或 vibration_set_level 调用。
+ */
 static void vibration_start(void);
 
 /**
-  * @brief  查找振动设备并停止指定 PWM 通道。
-  * @param  无。
-  * @retval 无。
-  * @note   设备禁用或绑定失败时直接返回；未传播驱动返回值。
-  */
+ * @brief    停止界面控制的振动通道。
+ * @param    无。
+ * @retval   无。
+ * @note     通过 vibration_view_presenter.stop 调用。
+ */
 static void vibration_stop(void);
 
 /**
-  * @brief  更新缓存档位，并通过启动路径应用对应振动强度。
-  * @param  level：[输入]档位索引，应为 LEVEL_1～LEVEL_3；本函数未检查越界。
-  * @retval 无。
-  * @note   相同档位不重复启动；新档位会调用 vibration_start，不仅仅保存设置。
-  */
+ * @brief         缓存新档位并立即尝试把强度应用到振动通道。
+ * @param  level  vib_strength 的有效索引 LEVEL_1～LEVEL_3，调用方负责范围检查。
+ * @retval        无。
+ * @note          由 vibration_scene.c 经 presenter->set_level 分派。
+ */
 static void vibration_set_level(uint8_t level);
 
 /**
-  * @brief  读取当前缓存的振动档位。
-  * @param  无。
-  * @retval 当前档位索引。
-  * @note   读取的是软件缓存，不能据此判断禁用的硬件是否在振动。
-  */
+ * @brief    提供界面回显所需的缓存档位。
+ * @param    无。
+ * @retval   返回软件档位索引；硬件驱动缺失时索引仍可更新。
+ */
 static uint8_t vibration_get_level(void);
 
 /**
-  * @brief  在硬件存在时转交振动 PWM 频率设置。
-  * @param  freq：[输入]传给 vibrat_set_freq_param 的频率值；UI 层不换算也不验证。
-  * @retval 无。
-  * @note   仅非模拟器分支访问驱动，设备缺失时返回；具体单位和合法范围应遵循驱动实现。
-  */
+ * @brief        把场景给出的 PWM 频率交给振动驱动。
+ * @param  freq  由 vibration_scene.c 通过 presenter->set_freq 提供的 PWM 频率，原值透传。
+ * @retval       无。
+ */
 static void vibration_set_freq(uint32_t freq);
 
 static uint8_t vib_strength[LEVEL_NUM] = {
-		40,    /* 第一档占空比为 40%，索引 LEVEL_1。 */
-		60,    /* 第二档占空比为 60%，索引 LEVEL_2。 */
-		90,    /* 第三档占空比为 90%，索引 LEVEL_3。 */
+        40,    /* 第一档占空比为 40%，索引 LEVEL_1。 */
+        60,    /* 第二档占空比为 60%，索引 LEVEL_2。 */
+        90,    /* 第三档占空比为 90%，索引 LEVEL_3。 */
 };
 
 const vibration_view_presenter_t vibration_view_presenter = {
-	.start = vibration_start,            /* 呈现层启动回调绑定到本文件硬件包装。 */
-	.stop = vibration_stop,              /* 呈现层停止回调绑定到本文件硬件包装。 */
-	.set_level = vibration_set_level,    /* 设置档位时同步缓存并应用振动强度。 */
-	.get_level = vibration_get_level,    /* 获取当前缓存档位。 */
-	.set_freq = vibration_set_freq       /* 频率设置转交本文件的可选硬件包装。 */
+    .start     = vibration_start,        /* 呈现层启动回调绑定到本文件硬件包装。 */
+    .stop      = vibration_stop,         /* 呈现层停止回调绑定到本文件硬件包装。 */
+    .set_level = vibration_set_level,    /* 设置档位时同步缓存并应用振动强度。 */
+    .get_level = vibration_get_level,    /* 获取当前缓存档位。 */
+    .set_freq  = vibration_set_freq      /* 频率设置转交本文件的可选硬件包装。 */
 };
 
 /**
-  * @brief  查找振动设备，并按当前档位启动 PWM 通道。
-  * @param  无。
-  * @retval 无。
-  * @note   非模拟器分支访问硬件；设备未注册则返回。current_level 必须在 0～LEVEL_NUM-1，本函数未检查索引。
-  */
+ * @brief    根据当前档位启动振动通道。
+ * @param    无。
+ * @retval   无。
+ * @note     由 vibration_view_presenter.start 或 vibration_set_level 调用。
+ */
 static void vibration_start(void)
 {
 #ifndef CONFIG_SIMULATOR
-	const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);    /* 查找已注册且初始化成功的振动设备；SPI 释放引脚后的构建通常返回空。 */
-    if (!dev) {                                                                     /* 设备未注册时提前退出，禁止解引用空设备指针。 */
-        return;                                                                     /* 当前路径无需后续操作，返回调用者。 */
-	}
-	vibrat_start(dev, PWM_CHAN, vib_strength[current_level]);                   /* 通过驱动 API 按当前档位占空比启动 PWM。 */
+
+    /* dev：先按板级设备名查找驱动；绑定失败直接退出。
+     * 仅在设备就绪时向 PWM_CHAN 提交 vib_strength 的百分比。
+     */
+    const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);
+    if(!dev)    /* 绑定不到振动器时退出启动操作，避免向空设备发指令。 */
+    {
+        return;
+    }
+
+    vibrat_start(dev, PWM_CHAN, vib_strength[current_level]);
 #endif
-	return;                                                                     /* 结束当前包装；硬件不存在或模拟器分支无需继续操作。 */
+
+    return;
 }
 
 /**
-  * @brief  查找振动设备并停止指定 PWM 通道。
-  * @param  无。
-  * @retval 无。
-  * @note   设备禁用或绑定失败时直接返回；未传播驱动返回值。
-  */
+ * @brief    停止界面控制的振动通道。
+ * @param    无。
+ * @retval   无。
+ * @note     通过 vibration_view_presenter.stop 调用。
+ */
 static void vibration_stop(void)
 {
 #ifndef CONFIG_SIMULATOR
-	const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);    /* 查找已注册且初始化成功的振动设备；SPI 释放引脚后的构建通常返回空。 */
-    if (!dev) {                                                                     /* 设备未注册时提前退出，禁止解引用空设备指针。 */
-        return;                                                                     /* 当前路径无需后续操作，返回调用者。 */
-	}
-	vibrat_stop(dev, PWM_CHAN);                                                 /* 通过驱动 API 停止对应 PWM 通道。 */
+
+    /* dev：沿相同设备名与通道关闭 PWM。禁用振动驱动的板级配置无需停用外设。 */
+    const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);
+    if(!dev)    /* 绑定不到振动器时退出停止操作，无可用设备可调用。 */
+    {
+        return;
+    }
+
+    vibrat_stop(dev, PWM_CHAN);
 #endif
-	return;                                                                     /* 结束当前包装；硬件不存在或模拟器分支无需继续操作。 */
+
+    return;
 }
 
 /**
-  * @brief  更新缓存档位，并通过启动路径应用对应振动强度。
-  * @param  level：[输入]档位索引，应为 LEVEL_1～LEVEL_3；本函数未检查越界。
-  * @retval 无。
-  * @note   相同档位不重复启动；新档位会调用 vibration_start，不仅仅保存设置。
-  */
+ * @brief         缓存新档位并立即尝试把强度应用到振动通道。
+ * @param  level  vib_strength 的有效索引 LEVEL_1～LEVEL_3，调用方负责范围检查。
+ * @retval        无。
+ * @note          由 vibration_scene.c 经 presenter->set_level 分派。
+ */
 static void vibration_set_level(uint8_t level)
 {
-	if(current_level == level)    /* 档位未改变时避免重复启动硬件。 */
-		return;               /* 结束当前包装；硬件不存在或模拟器分支无需继续操作。 */
-	// 先保存新档位，再复用启动路径应用该档位的占空比。
-	current_level = level;        /* 先更新缓存索引，后续启动据此读取占空比。 */
-	vibration_start();            /* 复用含空设备保护的启动路径应用新强度。 */
-	return;                       /* 结束当前包装；硬件不存在或模拟器分支无需继续操作。 */
+    /* 仅在档位改变时更新索引并重新启动对应占空比；该入口由界面保障 level 在 vib_strength 的范围内。 */
+    if(current_level == level)
+    {
+        return;
+    }
+
+    current_level = level;
+    vibration_start();
+    return;
 }
 
 /**
-  * @brief  读取当前缓存的振动档位。
-  * @param  无。
-  * @retval 当前档位索引。
-  * @note   读取的是软件缓存，不能据此判断禁用的硬件是否在振动。
-  */
+ * @brief    提供界面回显所需的缓存档位。
+ * @param    无。
+ * @retval   返回软件档位索引；硬件驱动缺失时索引仍可更新。
+ */
 static uint8_t vibration_get_level(void)
 {
-	return current_level;    /* 返回软件档位索引。 */
+    /* 呈现层读取 current_level 缓存以回显选中的档位；该查询不触发马达，也不重新读取持久化配置。 */
+    return current_level;
 }
 
 /**
-  * @brief  在硬件存在时转交振动 PWM 频率设置。
-  * @param  freq：[输入]传给 vibrat_set_freq_param 的频率值；UI 层不换算也不验证。
-  * @retval 无。
-  * @note   仅非模拟器分支访问驱动，设备缺失时返回；具体单位和合法范围应遵循驱动实现。
-  */
+ * @brief        把场景给出的 PWM 频率交给振动驱动。
+ * @param  freq  由 vibration_scene.c 通过 presenter->set_freq 提供的 PWM 频率，原值透传。
+ * @retval       无。
+ */
 static void vibration_set_freq(unsigned int freq)
 {
 #ifndef CONFIG_SIMULATOR
-	const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);    /* 查找已注册且初始化成功的振动设备；SPI 释放引脚后的构建通常返回空。 */
-    if (!dev) {                                                                     /* 设备未注册时提前退出，禁止解引用空设备指针。 */
-        return;                                                                     /* 当前路径无需后续操作，返回调用者。 */
-	}
-	vibrat_set_freq_param(dev, PWM_CHAN, freq);                                 /* 通过设备函数表转交频率参数，不在 UI 层换算。 */
+
+    /* dev：从设备函数表分派频率设置，板上没有振动驱动时到此返回；UI 缓存档位不受影响。 */
+    const struct device *dev = device_get_binding(CONFIG_VIBRATOR_DEV_NAME);
+    if(!dev)    /* 没有绑定振动设备就跳过频率更新，避免访问空指针。 */
+    {
+        return;
+    }
+
+    vibrat_set_freq_param(dev, PWM_CHAN, freq);
 #endif
-	return;                                                                     /* 结束当前包装；硬件不存在或模拟器分支无需继续操作。 */
+
+    return;
 }
 
 /**
-  * @brief  通过 UI 栈进入振动设置界面。
-  * @param  anim_type：[输入]界面栈使用的切换动画类型。
-  * @retval 无。
-  * @note   当前函数只转交界面导航，不配置 SPI 或振动硬件。
-  */
+ * @brief             经 app_ui_stack_forward 打开使用 vibration_view_presenter 的 VIB_UI。
+ * @param  anim_type  界面栈切换动画类型。
+ * @retval            无。
+ */
 void vibration_ui_enter(int anim_type)
 {
-	app_ui_stack_forward(VIB_UI, anim_type);    /* 把振动界面压入 UI 导航栈并应用动画类型。 */
+    /* 将 VIB_UI 和过渡动画交给应用视图栈；后续显示和视图生命周期由栈管理。 */
+    app_ui_stack_forward(VIB_UI, anim_type);
 }
-

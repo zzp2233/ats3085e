@@ -13,7 +13,6 @@
 #define	_ACTIONS_SOC_GPIO_H_
 #include <device.h>
 
-
 /** @brief 普通GPIO的绝对编号。当前枚举列出0～80，共81个编号；可用封装引脚还须核对板级接线。 */
 typedef enum {
     GPIO_0 = 0,         /**< 普通GPIO绝对编号0。 */
@@ -109,93 +108,150 @@ typedef enum {
     GPIO_WIO_MAX_PIN_NUM    /**< WIO枚举数量4，本项不是可用引脚编号。 */
 } wio_pin_e;
 
-#define GPIO_MAX_GROUPS				(((GPIO_MAX_PIN_NUM) + 31) / 32)    /* 按32脚向上取整的GPIO数据寄存器组数。 */
-#define GPIO_MAX_IRQ_GRP			3                                   /* GPIO中断寄存器组数量配置。 */
-#define GPIO_MAX_INT_PIN_NUM        64                                              /* 驱动定义的可中断引脚数量上限64，勿由总引脚数推断。 */
+/* 按32脚向上取整的GPIO数据寄存器组数。 */
+#define GPIO_MAX_GROUPS				(((GPIO_MAX_PIN_NUM) + 31) / 32)
+#define GPIO_MAX_IRQ_GRP			3     /* GPIO中断寄存器组数量配置。 */
+#define GPIO_MAX_INT_PIN_NUM        64    /* 驱动定义的可中断引脚数量上限64，勿由总引脚数推断。 */
 
-#define GPIO_WIO_REG_BASE			(GPIO_REG_BASE + 0x300)    /* WIO控制区位于普通GPIO基址之后0x300。 */
+/* WIO控制区位于普通GPIO基址之后0x300。 */
+#define GPIO_WIO_REG_BASE			(GPIO_REG_BASE + 0x300)
 
 #define GPIO_CTL0				0x0      /* 第0脚复用与电气控制寄存器的偏移。 */
 #define GPIO_ODAT0				0x200    /* 第0组输出数据寄存器偏移。 */
 #define GPIO_BSR0				0x210    /* 第0组输出置位寄存器偏移。 */
 #define GPIO_BRR0				0x220    /* 第0组输出清零寄存器偏移。 */
 #define GPIO_IDAT0				0x230    /* 第0组输入电平寄存器偏移。 */
-#define GPIO_IRQ_PD0			0x240            /* 第0组中断待处理寄存器偏移。 */
+#define GPIO_IRQ_PD0			0x240    /* 第0组中断待处理寄存器偏移。 */
 
-#define JTAG_CTL				0x40068400        /* 调试口控制寄存器绝对地址。 */
-#define SC_SWEN_SHIFT			12                        /* 调试切换使能字段起始位。 */
-#define SC_SWMAP_SHIFT			8                         /* 调试信号映射字段起始位。 */
-#define JTAG_CTL_SC_SWEN(x)		((x) << SC_SWEN_SHIFT)    /* 将调用者提供的使能值左移到调试字段，不检查范围。 */
-#define JTAG_CTL_SC_SWMAP(x)	((x) << SC_SWMAP_SHIFT)           /* 将映射值左移到调试映射字段，不自动掩码。 */
+#define JTAG_CTL				0x40068400    /* 调试口控制寄存器绝对地址。 */
+#define SC_SWEN_SHIFT			12            /* 调试切换使能字段起始位。 */
+#define SC_SWMAP_SHIFT			8             /* 调试信号映射字段起始位。 */
 
-#define GPIO_REG_CTL(base, pin)			((base) + GPIO_CTL0 + (pin) * 4)            /* base为GPIO基址，pin为绝对编号；每脚控制字间隔4字节。 */
-#define GPIO_REG_ODAT(base, pin)		((base) + GPIO_ODAT0 + (pin) / 32 * 4)      /* 按pin/32选输出数据组，组间隔4字节。 */
-#define GPIO_REG_IDAT(base, pin)		((base) + GPIO_IDAT0 + (pin) / 32 * 4)      /* 按pin/32选输入数据组，组间隔4字节。 */
-#define GPIO_REG_BSR(base, pin)			((base) + GPIO_BSR0 + (pin) / 32 * 4)       /* 选择对应组的输出置位地址；写入位图将选中脚置高。 */
-#define GPIO_REG_BRR(base, pin)			((base) + GPIO_BRR0 + (pin) / 32 * 4)       /* 选择对应组的输出清零地址；写入位图将选中脚置低。 */
-#define GPIO_REG_IRQ_PD(base, pin)		((base) + GPIO_IRQ_PD0 + (pin) / 32 * 4)    /* 选择引脚所在组的中断待处理地址。 */
-#define GPIO_BIT(pin)					(1 << ((pin) % 32))                 /* pin%32转换为所在寄存器组内的单个位图。 */
+/* 将调用者提供的使能值左移到调试字段，不检查范围。 */
+#define JTAG_CTL_SC_SWEN(x)		((x) << SC_SWEN_SHIFT)
 
-#define GPION_CTL(n)					GPIO_REG_CTL(GPIO_REG_BASE,n)       /* 以SoC固定GPIO基址取得单脚控制寄存器地址，n为绝对引脚编号。 */
-#define GPION_ODAT(n)					GPIO_REG_ODAT(GPIO_REG_BASE,n)      /* 以SoC固定GPIO基址取得分组输出数据寄存器地址，n为绝对引脚编号。 */
-#define GPION_IDAT(n)					GPIO_REG_IDAT(GPIO_REG_BASE,n)      /* 以SoC固定GPIO基址取得分组输入数据寄存器地址，n为绝对引脚编号。 */
-#define GPION_BSR(n)					GPIO_REG_BSR(GPIO_REG_BASE,n)       /* 以SoC固定GPIO基址取得分组置位寄存器地址，n为绝对引脚编号。 */
-#define GPION_BRR(n)					GPIO_REG_BRR(GPIO_REG_BASE,n)       /* 以SoC固定GPIO基址取得分组清零寄存器地址，n为绝对引脚编号。 */
-#define GPION_IRQ_PD(n)					GPIO_REG_IRQ_PD(GPIO_REG_BASE,n)    /* 以SoC固定GPIO基址取得分组中断待处理寄存器地址，n为绝对引脚编号。 */
+/* 将映射值左移到调试映射字段，不自动掩码。 */
+#define JTAG_CTL_SC_SWMAP(x)	((x) << SC_SWMAP_SHIFT)
 
-#define WIO_REG_CTL(pin)				(GPIO_WIO_REG_BASE + (pin) * 4)    /* WIO编号0～3，每个控制寄存器间隔4字节。 */
-#define WIO_CTL_INT_PD_SHIFT            (24)                                               /* WIO中断待处理字段位号24。 */
-#define WIO_CTL_INT_PD_MASK             (1 << WIO_CTL_INT_PD_SHIFT)                        /* WIO中断待处理字段掩码。 */
+/* base为GPIO基址，pin为绝对编号；每脚控制字间隔4字节。 */
+#define GPIO_REG_CTL(base, pin)			((base) + GPIO_CTL0 + (pin) * 4)
 
+/* 按pin/32选输出数据组，组间隔4字节。 */
+#define GPIO_REG_ODAT(base, pin)		((base) + GPIO_ODAT0 + (pin) / 32 * 4)
 
-#define GPIO_CTL_MFP_SHIFT				(0)                                    /* 引脚功能选择字段从位0开始。 */
-#define GPIO_CTL_MFP_MASK				(0x1f << GPIO_CTL_MFP_SHIFT)           /* 功能选择位4:0掩码；数值需查复用表。 */
-#define GPIO_CTL_MFP_GPIO				(0x0 << GPIO_CTL_MFP_SHIFT)            /* 功能编码0选择普通GPIO。 */
-#define GPIO_CTL_SMIT					(0x1 << 5)                             /* 输入施密特触发控制位5。 */
-#define GPIO_CTL_GPIO_OUTEN				(0x1 << 6)                             /* 普通GPIO输出使能位6。 */
-#define GPIO_CTL_GPIO_INEN				(0x1 << 7)                             /* 普通GPIO输入使能位7。 */
-#define GPIO_CTL_PULL_MASK				(0xf << 8)                             /* 上下拉配置位11:8的组合掩码。 */
-#define GPIO_CTL_PULLUP_STRONG			(0x1 << 8)                                     /* 强上拉配置位8。 */
-#define GPIO_CTL_PULLDOWN				(0x1 << 9)                             /* 下拉配置位9。 */
-#define GPIO_CTL_PULLUP					(0x1 << 11)                            /* 上拉配置位11。 */
-#define GPIO_CTL_PADDRV_SHIFT			(12)                                           /* 驱动强度字段从位12开始。 */
-#define GPIO_CTL_PADDRV_LEVEL(x)		((x) << GPIO_CTL_PADDRV_SHIFT)                 /* 把等级x移入字段；宏本身不限制x，调用者须保证不覆盖其他位。 */
-#define GPIO_CTL_PADDRV_MASK			GPIO_CTL_PADDRV_LEVEL(0x7)                     /* 代码定义的驱动强度掩码为位14:12，编码范围0～7。 */
-#define GPIO_CTL_INTC_EN				(0x1 << 20)                            /* 引脚中断控制使能位20。 */
-#define GPIO_CTL_INC_TRIGGER_SHIFT			(21)                                   /* 中断触发方式字段从位21开始。 */
-#define GPIO_CTL_INC_TRIGGER(x)				((x) << GPIO_CTL_INC_TRIGGER_SHIFT)    /* 将触发方式编码移入字段，不自动截断。 */
-#define GPIO_CTL_INC_TRIGGER_MASK			GPIO_CTL_INC_TRIGGER(0x7)              /* 中断触发方式三位字段掩码。 */
-#define GPIO_CTL_INC_TRIGGER_RISING_EDGE	GPIO_CTL_INC_TRIGGER(0x0)                      /* 触发编码0：上升沿。 */
-#define GPIO_CTL_INC_TRIGGER_FALLING_EDGE	GPIO_CTL_INC_TRIGGER(0x1)                      /* 触发编码1：下降沿。 */
-#define GPIO_CTL_INC_TRIGGER_DUAL_EDGE		GPIO_CTL_INC_TRIGGER(0x2)                      /* 触发编码2：双边沿。 */
-#define GPIO_CTL_INC_TRIGGER_HIGH_LEVEL		GPIO_CTL_INC_TRIGGER(0x3)                      /* 触发编码3：高电平。 */
-#define GPIO_CTL_INC_TRIGGER_LOW_LEVEL		GPIO_CTL_INC_TRIGGER(0x4)                      /* 触发编码4：低电平。 */
-#define GPIO_CTL_INTC_MASK					(0x1 << 25)                    /* 引脚中断屏蔽控制位25。 */
+/* 按pin/32选输入数据组，组间隔4字节。 */
+#define GPIO_REG_IDAT(base, pin)		((base) + GPIO_IDAT0 + (pin) / 32 * 4)
+
+/* 选择对应组的输出置位地址；写入位图将选中脚置高。 */
+#define GPIO_REG_BSR(base, pin)			((base) + GPIO_BSR0 + (pin) / 32 * 4)
+
+/* 选择对应组的输出清零地址；写入位图将选中脚置低。 */
+#define GPIO_REG_BRR(base, pin)			((base) + GPIO_BRR0 + (pin) / 32 * 4)
+
+/* 选择引脚所在组的中断待处理地址。 */
+#define GPIO_REG_IRQ_PD(base, pin)		((base) + GPIO_IRQ_PD0 + (pin) / 32 * 4)
+
+/* pin%32转换为所在寄存器组内的单个位图。 */
+#define GPIO_BIT(pin)					(1 << ((pin) % 32))
+
+/* 以SoC固定GPIO基址取得单脚控制寄存器地址，n为绝对引脚编号。 */
+#define GPION_CTL(n)					GPIO_REG_CTL(GPIO_REG_BASE,n)
+
+/* 以SoC固定GPIO基址取得分组输出数据寄存器地址，n为绝对引脚编号。 */
+#define GPION_ODAT(n)					GPIO_REG_ODAT(GPIO_REG_BASE,n)
+
+/* 以SoC固定GPIO基址取得分组输入数据寄存器地址，n为绝对引脚编号。 */
+#define GPION_IDAT(n)					GPIO_REG_IDAT(GPIO_REG_BASE,n)
+
+/* 以SoC固定GPIO基址取得分组置位寄存器地址，n为绝对引脚编号。 */
+#define GPION_BSR(n)					GPIO_REG_BSR(GPIO_REG_BASE,n)
+
+/* 以SoC固定GPIO基址取得分组清零寄存器地址，n为绝对引脚编号。 */
+#define GPION_BRR(n)					GPIO_REG_BRR(GPIO_REG_BASE,n)
+
+/* 以SoC固定GPIO基址取得分组中断待处理寄存器地址，n为绝对引脚编号。 */
+#define GPION_IRQ_PD(n)					GPIO_REG_IRQ_PD(GPIO_REG_BASE,n)
+
+/* WIO编号0～3，每个控制寄存器间隔4字节。 */
+#define WIO_REG_CTL(pin)				(GPIO_WIO_REG_BASE + (pin) * 4)
+#define WIO_CTL_INT_PD_SHIFT            (24)    /* WIO中断待处理字段位号24。 */
+
+/* WIO中断待处理字段掩码。 */
+#define WIO_CTL_INT_PD_MASK             (1 << WIO_CTL_INT_PD_SHIFT)
+
+#define GPIO_CTL_MFP_SHIFT				(0)    /* 引脚功能选择字段从位0开始。 */
+
+/* 功能选择位4:0掩码；数值需查复用表。 */
+#define GPIO_CTL_MFP_MASK				(0x1f << GPIO_CTL_MFP_SHIFT)
+
+/* 功能编码0选择普通GPIO。 */
+#define GPIO_CTL_MFP_GPIO				(0x0 << GPIO_CTL_MFP_SHIFT)
+#define GPIO_CTL_SMIT					(0x1 << 5)     /* 输入施密特触发控制位5。 */
+#define GPIO_CTL_GPIO_OUTEN				(0x1 << 6)     /* 普通GPIO输出使能位6。 */
+#define GPIO_CTL_GPIO_INEN				(0x1 << 7)     /* 普通GPIO输入使能位7。 */
+#define GPIO_CTL_PULL_MASK				(0xf << 8)     /* 上下拉配置位11:8的组合掩码。 */
+#define GPIO_CTL_PULLUP_STRONG			(0x1 << 8)     /* 强上拉配置位8。 */
+#define GPIO_CTL_PULLDOWN				(0x1 << 9)     /* 下拉配置位9。 */
+#define GPIO_CTL_PULLUP					(0x1 << 11)    /* 上拉配置位11。 */
+#define GPIO_CTL_PADDRV_SHIFT			(12)           /* 驱动强度字段从位12开始。 */
+
+/* 把等级x移入字段；宏本身不限制x，调用者须保证不覆盖其他位。 */
+#define GPIO_CTL_PADDRV_LEVEL(x)		((x) << GPIO_CTL_PADDRV_SHIFT)
+
+/* 代码定义的驱动强度掩码为位14:12，编码范围0～7。 */
+#define GPIO_CTL_PADDRV_MASK			GPIO_CTL_PADDRV_LEVEL(0x7)
+#define GPIO_CTL_INTC_EN				(0x1 << 20)    /* 引脚中断控制使能位20。 */
+#define GPIO_CTL_INC_TRIGGER_SHIFT			(21)       /* 中断触发方式字段从位21开始。 */
+
+/* 将触发方式编码移入字段，不自动截断。 */
+#define GPIO_CTL_INC_TRIGGER(x)				((x) << GPIO_CTL_INC_TRIGGER_SHIFT)
+
+/* 中断触发方式三位字段掩码。 */
+#define GPIO_CTL_INC_TRIGGER_MASK			GPIO_CTL_INC_TRIGGER(0x7)
+
+/* 触发编码0：上升沿。 */
+#define GPIO_CTL_INC_TRIGGER_RISING_EDGE	GPIO_CTL_INC_TRIGGER(0x0)
+
+/* 触发编码1：下降沿。 */
+#define GPIO_CTL_INC_TRIGGER_FALLING_EDGE	GPIO_CTL_INC_TRIGGER(0x1)
+
+/* 触发编码2：双边沿。 */
+#define GPIO_CTL_INC_TRIGGER_DUAL_EDGE		GPIO_CTL_INC_TRIGGER(0x2)
+
+/* 触发编码3：高电平。 */
+#define GPIO_CTL_INC_TRIGGER_HIGH_LEVEL		GPIO_CTL_INC_TRIGGER(0x3)
+
+/* 触发编码4：低电平。 */
+#define GPIO_CTL_INC_TRIGGER_LOW_LEVEL		GPIO_CTL_INC_TRIGGER(0x4)
+#define GPIO_CTL_INTC_MASK					(0x1 << 25)    /* 引脚中断屏蔽控制位25。 */
 
 /* 引脚复用更新允许修改MFP、上下拉、驱动强度和施密特字段；保留中断及GPIO输入输出使能等其他位。 */
 #define PINMUX_MODE_MASK			(GPIO_CTL_MFP_MASK | \
                          GPIO_CTL_PULL_MASK | GPIO_CTL_PADDRV_MASK | \
                          GPIO_CTL_SMIT)
 
-
 /**
-  * @brief  先设置输出锁存值，再把引脚切为GPIO输出。
-  * @param  pin：[输入] 普通GPIO绝对编号0～80，须为板级可用引脚。
-  * @param  val：[输入] 非0输出高，0输出低。
-  * @retval 无。
-  * @note   直接写寄存器、不做参数检查；0x3840包含输出使能及本SDK的电气字段。最后整字覆盖引脚控制，不能与SPI复用并用。
-  */
+ * @brief       先设置输出锁存值，再把引脚切为GPIO输出。
+ * @param  pin  [输入] 普通GPIO绝对编号0～80，须为板级可用引脚。
+ * @param  val  [输入] 非0输出高，0输出低。
+ * @retval      无。
+ * @note        直接写寄存器、不做参数检查；0x3840包含输出使能及本SDK的电气字段。最后整字覆盖引脚控制，不能与SPI复用并用。
+ */
 static inline void soc_gpio_output(uint32_t pin, uint32_t val)
 {
-	/* 先设置输出锁存器，减少切到输出时出现旧电平的机会。 */
-	if (val) {                                             /* 非0请求通过置位寄存器输出高电平。 */
-		sys_write32(GPIO_BIT(pin), GPION_BSR(pin));    /* 只写选中脚的位图，不读改写整组输出数据。 */
-	} else {
-		sys_write32(GPIO_BIT(pin), GPION_BRR(pin));    /* 只清选中脚的输出锁存位。 */
-	}
+    /* 先设置输出锁存器，减少切到输出时出现旧电平的机会。 */
+    if(val)                                            /* 非0请求通过置位寄存器输出高电平。 */
+    {
+        /* 只写选中脚的位图，不读改写整组输出数据。 */
+        sys_write32(GPIO_BIT(pin), GPION_BSR(pin));
+    }
+    else
+    {
+        sys_write32(GPIO_BIT(pin), GPION_BRR(pin));    /* 只清选中脚的输出锁存位。 */
+    }
 
-	/* 再覆盖引脚控制字，接通GPIO输出；会改变原复用及电气设置。 */
-	sys_write32(0x3840, GPION_CTL(pin));                   /* 一次写入GPIO输出及固定电气配置。 */
+    /* 再覆盖引脚控制字，接通GPIO输出；会改变原复用及电气设置。 */
+    sys_write32(0x3840, GPION_CTL(pin));               /* 一次写入GPIO输出及固定电气配置。 */
 }
 
 #endif    /* _ACTIONS_SOC_GPIO_H_	*/

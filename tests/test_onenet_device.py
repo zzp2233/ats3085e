@@ -1,3 +1,5 @@
+# 用已知签名向量和本地 MQTT 服务测试 OneNET 工具的令牌生成、连接应答拆包和上报流程。
+
 import base64
 import contextlib
 import io
@@ -24,7 +26,7 @@ class DeviceTests(unittest.TestCase):
     def test_token_known_vector_and_device_resource(self):
         fields = parse_qs(device.token(KEY, 1900000000))
         self.assertEqual(fields["res"], ["products/S1U4S78Iya/devices/868504079888857"])
-        # Independently checked with System.Security.Cryptography.HMACSHA1.
+        # 已使用 System.Security.Cryptography.HMACSHA1 独立核对该签名向量。
         self.assertEqual(fields["sign"], ["rAteUkZ9swhjNrkWoeOYt+dCBhg="])
 
     def test_reject_bad_key_expiry_identity_signature(self):
@@ -53,7 +55,7 @@ class DeviceTests(unittest.TestCase):
                 kind, data = device.receive(server, deadline)
                 self.assertEqual(kind, 0x10)
                 self.assertIn(device.PRODUCT.encode(), data)
-                # Deliberately fragment CONNACK over multiple writes.
+                # 将 CONNACK 拆成多次发送，验证客户端能拼接 TCP 字节流。
                 server.sendall(b"\x20"); server.sendall(bytes((2, 0, connack)))
                 if connack: return
                 kind, data = device.receive(server, deadline)

@@ -286,7 +286,7 @@ class ReadyTests(unittest.TestCase):
         self.assertLess(wait, consume)
         self.assertLess(consume, transfer)
         self.assertIn('break;', run[wait:consume])
-        self.assertIn('if (ready_mode && !ret)', run)
+        self.assertRegex(run, r'\bif\s*\(\s*ready_mode\s*&&\s*!ret\s*\)')
         self.assertIn('swap_ready_end(ret)', run)
         self.assertIn('(!ready_mode && s_ready_used)', run)
 

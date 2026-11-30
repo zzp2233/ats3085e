@@ -1,3 +1,4 @@
+# 按板端 ACK 逐条发送已验证的 P3 命令，PUT 只发送一次。打开 COM4 前关闭该端口的串口终端；COM6 可继续查看模组日志。原始回显可能带有签名 URL，因此日志保存在 .local。
 """Send a validated P3 command file with ACK pacing; never retry a PUT.
 
 Close the serial terminal on COM4 first. COM6 can remain open for modem logs.
@@ -16,10 +17,12 @@ import p3_put_probe
 
 
 class ReplyTimeout(TimeoutError):
+    # 诊断只记录阶段及字节计数，避免输出请求正文。
     """Safe diagnostic: stage and byte counts only, never request contents."""
 
 
 def verify_result(raw, size):
+    # 同时核对 HTTP 状态、传输统计和数据证据；单独出现 Shell PASS 不足以确认交付。
     """Require HTTP + transfer + data evidence, not just the shell PASS word."""
     clean = re.sub(rb'\x1b\[[0-9;]*[A-Za-z]', b'', raw).decode('ascii', errors='replace')
     files = re.findall(r'SPI FILE tid=(\d+) bytes=(\d+) transfers=(\d+) resent=(\d+) '
@@ -76,7 +79,7 @@ class Sender:
         self.stage = 'startup'
 
     def send(self, command):
-        # Drain old input before each request so old ACKs cannot satisfy it.
+        # 各请求发送前先排空旧输入，避免将上一条命令的 ACK 当成本次确认。
         self.port.reset_input_buffer()
         for byte in (command + '\r').encode('ascii'):
             if self.port.write(bytes((byte,))) != 1:
@@ -130,7 +133,7 @@ class Sender:
         self.send(put)
         result = self.wait(rb'SPI FILE TEST groups=(\d+) crc32=([0-9a-fA-F]+) (PASS|FAIL)', self.result_timeout)
         print(result[0].decode('ascii'))
-        # Capture the following FLOW/READY diagnostics without printing URL echoes.
+        # 收集随后出现的 FLOW 与 READY 诊断行，过滤 URL 的串口回显。
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
             chunk = self.port.read(4096)
@@ -164,7 +167,7 @@ def main():
         log_path = folder / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.log')
         print('Private COM4 receive log: {}'.format(log_path), flush=True)
         print('Serial settings: {} baud={} 8N1, flow control off'.format(args.port, args.baud), flush=True)
-        # Configure modem-control lines before opening; do not intentionally reset boards.
+        # 打开串口前设置调制解调器控制线，避免主动复位开发板。
         port = serial.Serial(port=None, baudrate=args.baud, timeout=0.1, write_timeout=2)
         port.dtr = False
         port.rts = False
@@ -188,7 +191,7 @@ def main():
         print('Stopped: {}'.format(error))
         return 1
     except (OSError, ValueError, RuntimeError, ImportError, KeyboardInterrupt) as error:
-        # Do not expose exceptions containing request text/credentials.
+        # 异常文本可能包含请求及凭据，命令行只报告脱敏后的错误。
         print('Stopped ({}). Check file/port and private log; no automatic retry.'.format(type(error).__name__))
         return 1
 
