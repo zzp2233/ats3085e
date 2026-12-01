@@ -1,0 +1,54 @@
+flowchart LR
+  CLOUD["云端平台 / 大模型"]
+  PHONE["手机 APP"]
+
+  subgraph DEV["电子书整机"]
+    direction TB
+
+    subgraph MCU["ATS3085E 主控 · SPI 主机"]
+      direction TB
+      APPC["应用层<br/>阅读 / 语音交互 / AI 找书 / TTS 调度"]
+      SRV["服务层<br/>文件系统 / 音频管线 / 电源管理 / 事件分发"]
+      DRV["驱动层<br/>DSPI + DMA / EINK / MMC / I2S / GPIO"]
+      TXB["上行 Buffer"]
+      RXB["下行 Buffer"]
+      DRV --> SRV
+      SRV --> APPC
+      APPC --> TXB
+      RXB --> APPC
+    end
+
+    subgraph PERI["外设"]
+      direction TB
+      EINK["水墨屏<br/>3 线 SPI"]
+      STOR["TF / SPI Nand / EMMC<br/>MMC (SDIO)"]
+      MIC["音频采集<br/>2 模拟麦 + 1 震动低音麦"]
+      IO["交互<br/>按键 / 手势 Sensor / 充电"]
+      NFC["NFC<br/>被动标签 → 主动芯片"]
+      AUD["DAC + 喇叭"]
+    end
+
+    subgraph MOD["UMA503 4G 模块 · SPI 从机"]
+      direction TB
+      MBUF["收发 Buffer<br/>约 2MB"]
+      PROTO["协议栈<br/>HTTP / MQTT / WebSocket"]
+      PROTO --> MBUF
+    end
+  end
+
+  EINK --> DRV
+  STOR --> DRV
+  MIC --> DRV
+  IO --> DRV
+  NFC --> DRV
+  APPC --> AUD
+  APPC -->|"BT / BLE"| PHONE
+
+  TXB -->|"SPI 4 线 + 2 READY"| MBUF
+  MBUF -->|"TLV 16 进制透传"| RXB
+  MBUF -->|"RX_READY 503 到 3085E"| TXB
+  RXB -->|"TX_READY 3085E 到 503"| MBUF
+
+  PROTO -->|"CAT1 空口"| CLOUD
+  CLOUD -->|"业务载荷"| PROTO
+

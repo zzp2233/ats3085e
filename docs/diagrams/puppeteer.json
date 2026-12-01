@@ -1,0 +1,14 @@
+{
+  "executablePath": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "headless": "shell",
+  "args": [
+    "--no-sandbox",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--allow-file-access-from-files",
+    "--user-data-dir=C:/Users/PC/AppData/Local/Temp/mmdc-edge"
+  ]
+}

@@ -1,0 +1,27 @@
+sequenceDiagram
+    autonumber
+    participant M as ATS3085E 主控 主机
+    participant S as UMA503 模块 从机
+    participant C as 云端
+
+    Note over M,S: 上行：设备到云端
+    M->>S: SPI 连续送 TLV 帧（DMA 搬运）
+    S->>M: RX_READY 拉高 表示接收 Buffer 到水位
+    Note over M: 暂停 DMA 记录断点
+    S-->>S: 封协议 发往云端
+    S->>M: RX_READY 拉低 表示 Buffer 已清
+    M->>S: 从断点继续送帧
+    S->>C: HTTP PUT 分片上传
+    S->>C: count 查询是否传完
+    Note over S: 断网重连后重跑 init<br/>问已传位置 从断点续传
+
+    Note over M,S: 下行：云端到设备
+    C->>S: 业务载荷
+    S->>S: 剥掉协议头 只留 TLV
+    S->>M: 下行 TLV 帧
+    M->>S: TX_READY 拉高 表示 MCU 接收 Buffer 满
+    Note over S: 暂存不下发
+    M->>S: TX_READY 拉低
+    S->>M: 继续下发
+    Note over M: 实时问答直接进 TTS 送 DAC<br/>听书先落卡 待 RAM 空闲再转音频
+

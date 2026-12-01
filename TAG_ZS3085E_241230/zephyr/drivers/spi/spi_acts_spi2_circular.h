@@ -104,7 +104,7 @@ int spi_acts_spi2_circular_close(const struct device *dev)
 /**
  * @brief          取得 SPI2 总线并启动跨帧持续工作的接收环。
  * @param  dev     [输入]已绑定的 SPI2 设备对象，非空，由设备模型持有。
- * @param  config  [输入]非空，主机、Mode 3、8 位、硬件片选 0，请求 100 kHz～8 MHz；实际频率还受 HOSC 分频档限制。
+ * @param  config  [输入]非空，主机、Mode 3、8 位、硬件片选 0，请求 100 kHz～12.8 MHz；超过 8 MHz 为实验档，实际频率还受 HOSC 分频档限制。
  * @retval         0 表示可收发。-EINVAL 为配置无效，-EBUSY 为会话已开启，-ENOTSUP 为平台、实例或存储区不符，-ENODEV 为 DMA 设备不可用，-EIO 为隔离或重载位异常。申请、时钟、配置与启动错误原样返回。
  * @note           阶段 1 校验主机配置 → 2 排除活动会话 → 3 核对实例和内存 → 4 绑定物理 DMA →
  *                 5 锁定总线并查隔离 → 6 登记会话所有权 → 7 禁止收发并释放片选 → 8 申请收发通道 →
@@ -133,11 +133,12 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
     /* ret 接收申请、配置和启动的结果；失败时 close 回收部分会话，再返回原故障。 */
     int ret;
 
-    /* 阶段 1｜校验主机配置。operation 必须恰好是主机、Mode 3 与 8 位；使用硬件片选 0，频率限 100 kHz～8 MHz。
+    /* 阶段 1｜校验主机配置。operation 必须恰好是主机、Mode 3 与 8 位；使用硬件片选 0。
+     * 与 spi2rampair 升频测试一致，允许请求至 12.8 MHz；这不是从机稳定性保证。
      * 任一参数不合法返回 -EINVAL，不访问寄存器。
      */
     if(!dev || !config || config->operation != (SPI_OP_MODE_MASTER | SPI_MODE_CPOL | SPI_MODE_CPHA | SPI_WORD_SET(8)) ||
-       config->cs || config->slave || config->frequency < 100000u || config->frequency > 8000000u)
+       config->cs || config->slave || config->frequency < 100000u || config->frequency > 12800000u)
     {
         return -EINVAL;
     }
@@ -317,7 +318,7 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
     /* 放行接收 DMA 请求，让随后到达的字节进入当前环槽。 */
     spi->ctrl |= SPI_CTL_RX_DRQ_EN;
 
-    printk("SPI11 DMA open rx_reload=1 ring=1024 tx_finite=512 rxch=%d txch=%d rev=11a-wrap\n", spi2_circ.rxch,
+    printk("SPI11 DMA open rx_reload=1 ring=1024 tx_finite=512 rxch=%d txch=%d rev=11c-reload\n", spi2_circ.rxch,
            spi2_circ.txch);
 
     return 0;
@@ -354,7 +355,7 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
      */
     uint32_t start, status, pending, expected, mask, remaining, txrem, rxrun;
 
-    /* reload_start 记首次观察到合法环尾停顿的周期，后续轮询沿用这一起点。 */
+    /* reload_start 记首次观察到 B 槽可能重载的周期，后续轮询沿用这一起点。 */
     uint32_t reload_start = 0;
 
     /* checking_reload 区分尚未计时与正在等待环尾恢复，避免反复重开 20 µs 宽限。 */
@@ -498,31 +499,29 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
             break;
         }
 
-        /* START 回读为零时须区分 B 槽环尾瞬停与真正停机；RX 运行时继续检查帧边界。 */
-        if(!rxrun)
+        /* 两路余量与事件均在 RX START 之前读取，可能横跨 B 槽环尾。
+         * RX 仍配置重载时，首次观察到 START=0 就开启固定宽限，
+         * 丢弃这组混合采样。下一轮重新读取 TX、RX 及 SPI 状态。 */
+        if(!rxrun && !checking_reload)
         {
-            uint32_t now = k_cycle_get_32();
-
-            /* 仅在首次观察、B 槽且 TX 已送完时允许宽限；RX 须已接近环尾，
-             * 或已见预期事件且余量重装到整环。
-             */
-            if(!checking_reload && slot && !txrem &&
-               (remaining <= SPI_DMA_STRANFER_MIN_LEN || (pending == expected && remaining == SPI2_CIRC_RING_BYTES)))
-            {
-                /* 只在第一次发现环尾短暂停机时进入宽限计时，后续轮询不重置期限。 */
-                checking_reload = true;
-
-                /* 保存首次观察到重载停顿的周期，之后与限定的微秒数比较。 */
-                reload_start    = now;
-            }
-
-            /* 这次停机不符合环尾条件，或已用尽 20 µs 宽限，均以 RX_STATE 结束轮询，转故障隔离。 */
-            if(!checking_reload || k_cyc_to_us_floor32(now - reload_start) >= SPI2_CIRC_RELOAD_GRACE_US)
+            if(!slot || !(sys_read32(SPI2_DMA_REG(spi2_circ.rxch, 0)) & SPI2_CIRC_RELOAD))
             {
                 stage = "RX_STATE";
                 ret   = -EIO;
                 break;
             }
+            checking_reload = true;
+            reload_start = k_cycle_get_32();
+            continue;
+        }
+
+        /* START 恢复后仍须在同一宽限内取得 TC、整环余量及空闲 FIFO；
+         * 运行位抖动、缺事件或错误余量都不能重开计时或拖到整帧超时。 */
+        if(checking_reload && k_cyc_to_us_floor32(k_cycle_get_32() - reload_start) >= SPI2_CIRC_RELOAD_GRACE_US)
+        {
+            stage = "RX_STATE";
+            ret   = -EIO;
+            break;
         }
 
         /* TX 已停止却仍有字节未搬完，按短传输出错，不向调用者交付该槽。 */
@@ -586,7 +585,7 @@ fail:
     spi->ctrl &= ~(SPI_CTL_TX_DRQ_EN | SPI_CTL_RX_DRQ_EN | SPI_CTL_WR_MODE_MASK);
     spi->ctrl |= SPI_CTL_SS;     /* 拉高片选终止故障帧，调用者随后用 close 回收会话。 */
 
-    printk("SPI11 DMA fail rev=11a-wrap stage=%s ret=%d block=%u slot=%u\n", stage, ret, spi2_circ.blocks, slot);
+    printk("SPI11 DMA fail rev=11c-reload stage=%s ret=%d block=%u slot=%u\n", stage, ret, spi2_circ.blocks, slot);
     printk("SPI11 DMA sample sta=%08x pending=%08x expect=%08x rxrem=%u txrem=%u rxrun=%u\n", status, pending, expected,
            remaining, txrem, rxrun);
     printk("SPI11 DMA halted ctrl=%08x sta=%08x rxrun=%u txrun=%u rxrc=%u txrc=%u\n", spi->ctrl, spi->status,
@@ -594,7 +593,31 @@ fail:
            spi2_circ_rc(spi2_circ.rxch), spi2_circ_rc(spi2_circ.txch));
     return ret;
 }
+/* Fault-only observation: transfer has stopped the finite TX clock source, so
+ * the last delivered slot remains stable until the owner starts another frame. */
+int spi_acts_spi2_circular_snapshot(const struct device *dev, uint8_t *rx, uint32_t *completed)
+{
+    if(!rx || !completed)
+    {
+        return -EINVAL;
+    }
+    if(!spi2_circ.active || spi2_circ.failed || dev != spi2_circ.dev || !spi2_circ.blocks)
+    {
+        return -EPERM;
+    }
+    __asm__ volatile("dmb" ::: "memory");
+    memcpy(rx, spi2_dma_rx + ((spi2_circ.blocks - 1u) & 1u) * SPI2_CIRC_BYTES, SPI2_CIRC_BYTES);
+    *completed = spi2_circ.blocks;
+    return 0;
+}
 #else    /* 未编译硬件路径时保留同名公共入口。 */
+int spi_acts_spi2_circular_snapshot(const struct device *d, uint8_t *r, uint32_t *completed)
+{
+    ARG_UNUSED(d);
+    ARG_UNUSED(r);
+    ARG_UNUSED(completed);
+    return -ENOTSUP;
+}
 /**
  * @brief     提供未启用物理 DMA 的会话打开入口。
  * @param  d  [输入]保留的设备参数。

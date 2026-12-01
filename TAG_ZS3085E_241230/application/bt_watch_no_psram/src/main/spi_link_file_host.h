@@ -6,6 +6,9 @@
 #include <fs/fs.h>                     /* Zephyr 文件句柄及定位、读写和关闭接口。 */
 #include "spi_link_file_protocol.h"    /* 两端一致的文件帧布局、控制码与校验函数。 */
 #include "spi_link_entropy.h"          /* 为 HTTPS 启动控制帧取得硬件随机种子。 */
+#ifdef SPI_LINK_FILE_BATCH
+#include "spi_link_file_batch_crc.h"
+#endif
 
 #define SFILE_READY_TIMEOUT_MS 2000u    /* 普通文件控制等待 READY 的缺省毫秒数，网络阶段可覆盖。 */
 #define SFILE_DEFAULT_HZ 4000000u       /* 普通文件和 RAM 测试使用的 SPI2 请求频率，单位 Hz。 */
@@ -90,7 +93,22 @@ struct sfile_http_files {
     };
 #endif
 
+/* Optional RAM diagnostic: heap-owned first fault, never on the shell stack.
+ * Keep a lifetime count independent of invalid_replies (reset by RESYNC). */
+struct sfile_rx_audit {
+    uint32_t invalid, frame, tx_index, tid;
+    uint16_t length, received_crc, calculated_crc;
+    uint8_t tx_type, half;
+    bool crc_available, captured;
+    uint8_t rx[SWAP_BLOCK_SIZE];
+};
+
 struct sfile_sender {
+    struct sfile_rx_audit *rx_audit;
+    uint8_t *pair_tx;                 /* RAM 压测的次帧暂存，随命令分配。 */
+#ifdef SPI_LINK_FILE_BATCH
+    struct sfile10_crc_cache *crc_cache;
+#endif
 #ifdef P4_SPI_SOAK
         struct sfile_probe *probe;    /* 可选的离线诊断探针，由 spi2soak 管理内存。 */
 #endif
@@ -346,6 +364,13 @@ static int sfile_exchange(struct sfile_sender *x)
         /* 阶段 3｜交换一个物理块。spi_acts_spi2_circular_transfer 用 s_swap_tx 发出本块，同时把 RX 环中刚完成的槽复制到 s_swap_rx。调用返回后才可读取应答或复用发送区；负值交给会话层关闭驱动。 */
         ret = spi_acts_spi2_circular_transfer(x->dev, s_swap_tx, s_swap_rx);
 
+        /* 配对审计与恢复通知共用这一次应答 CRC 检查。 */
+        bool check_reply = !ret && x->paired;
+#ifdef P4_SPI_SOAK
+        check_reply = check_reply || x->probe;
+#endif
+        bool reply_valid = check_reply && sfile_valid(s_swap_rx, SFILE_SLAVE);
+
 #ifdef P4_SPI_WITNESS_TEST
         if(!ret && inject)        /* 只有注入帧确实传输成功才递增已注入帧数。 */
         {
@@ -360,10 +385,10 @@ static int sfile_exchange(struct sfile_sender *x)
         if(x->probe)
         {
             /* 文件格式与上电历史图案块均失败才计作无效。 */
-            bool invalid = !sfile_valid(s_swap_rx, SFILE_SLAVE) && swap_block_check(s_swap_rx, 0x3cu);
+            bool invalid = !reply_valid && swap_block_check(s_swap_rx, 0x3cu);
 
             /* 诊断将格式有效且命令为恢复通知的回包另行标记。 */
-            bool recovery = sfile_valid(s_swap_rx, SFILE_SLAVE) && s_swap_rx[2] == SFILE_LINK_RECOVERY;
+            bool recovery = reply_valid && s_swap_rx[2] == SFILE_LINK_RECOVERY;
 
             if(invalid)           /* 应答同时不符合文件和交换块格式时计错；已配对还需重新对齐。 */
             {
@@ -391,7 +416,7 @@ static int sfile_exchange(struct sfile_sender *x)
          * SFILE_RECOVERY_COOKIE 校验。命中时记下 resync_needed，让完整槽对发完后停止业务。 仅信
          * 任方向、CRC、命令、保留身份、长度和 cookie 全部匹配的恢复通知。
          */
-        if(!ret && x->paired && sfile_valid(s_swap_rx, SFILE_SLAVE) && s_swap_rx[2] == SFILE_LINK_RECOVERY &&
+        if(!ret && x->paired && reply_valid && s_swap_rx[2] == SFILE_LINK_RECOVERY &&
            !sfile_u32(s_swap_rx + 4) && !sfile_u32(s_swap_rx + 8) && !swap_u16(s_swap_rx + 12) &&
            swap_u16(s_swap_rx + 14) == 4 && sfile_u32(s_swap_rx + SFILE_HEADER) == SFILE_RECOVERY_COOKIE)
         {
@@ -415,10 +440,33 @@ static int sfile_exchange(struct sfile_sender *x)
         }
 
         /* 成功完成配对物理交换却无法识别任一合法应答格式，计作协议无效应答。 */
-        if(!ret && x->paired && !sfile_valid(s_swap_rx, SFILE_SLAVE) && swap_block_check(s_swap_rx, 0x3cu))
+        if(!ret && x->paired && !reply_valid && swap_block_check(s_swap_rx, 0x3cu))
         {
             /* 多次无效的配对应答累计到控制层的重同步阈值。 */
             ++x->invalid_replies;
+            if(x->rx_audit)
+            {
+                struct sfile_rx_audit *a = x->rx_audit;
+                ++a->invalid;
+                if(!a->captured)
+                {
+                    a->captured = true;
+                    a->frame = x->transfers; /* one-based physical exchange */
+                    a->tid = x->tid;
+                    a->tx_type = s_swap_tx[2];
+                    a->tx_index = sfile_u32(s_swap_tx + 8);
+                    a->half = x->half_pair; /* 0=first, 1=second in this pair */
+                    a->length = swap_u16(s_swap_rx + 14);
+                    a->received_crc = swap_u16(s_swap_rx + SFILE_CRC_OFFSET);
+                    a->crc_available = a->length <= SFILE_DATA_BYTES;
+                    if(a->crc_available)
+                        a->calculated_crc = swap_crc(s_swap_rx, SFILE_HEADER + a->length);
+                    memcpy(a->rx, s_swap_rx, sizeof(a->rx));
+                }
+                /* Finish the granted pair first. Recovery may restore the link,
+                 * but must never turn this diagnostic request into PASS. */
+                if(!x->resync_active) x->resync_needed = true;
+            }
         }
 #ifdef P4_SPI_DIAG
         if(sample)                /* 传输前已预留诊断样本时补写耗时及 RX 内容，样本数随之推进。 */
@@ -1121,6 +1169,53 @@ static int sfile_read_generated(void *context, uint32_t index, uint8_t *data, un
     return 0;          /* 已按请求填满本块。 */
 }
 
+#ifdef SPI_LINK_FILE_BATCH
+/* The low byte of i * 29 repeats every 256 bytes. Each word contains
+ * four consecutive bytes in wire order on the little-endian ATS3085E. */
+#define SFILE10_PATTERN_WORDS 64u
+
+static void sfile10_init_pattern(uint32_t pattern[SFILE10_PATTERN_WORDS])
+{
+    for(unsigned int i = 0; i < SFILE10_PATTERN_WORDS; ++i)
+    {
+        unsigned int first = i * 4u;
+        pattern[i] = (uint32_t)(uint8_t)(first * 29u) |
+                     ((uint32_t)(uint8_t)((first + 1u) * 29u) << 8) |
+                     ((uint32_t)(uint8_t)((first + 2u) * 29u) << 16) |
+                     ((uint32_t)(uint8_t)((first + 3u) * 29u) << 24);
+    }
+}
+
+static int sfile10_read_generated(void *context, uint32_t index, uint8_t *data,
+                                  unsigned int len, bool repair)
+{
+    if(((uintptr_t)data & 3u) != 0u)
+    {
+        return sfile_read_generated(NULL, index, data, len, repair);
+    }
+
+    typedef uint32_t sfile10_word __attribute__((__may_alias__));
+    const uint32_t *pattern = context;
+    sfile10_word *out = (sfile10_word *)data;
+    uint32_t seed = (uint8_t)(index ^ (index >> 8));
+    uint32_t mask = seed * 0x01010101u;
+    unsigned int words = len / 4u;
+    unsigned int i = 0;
+
+    for(; i + 4u <= words; i += 4u)
+    {
+        const uint32_t *p = pattern + (i % SFILE10_PATTERN_WORDS);
+        out[i] = p[0] ^ mask;
+        out[i + 1u] = p[1] ^ mask;
+        out[i + 2u] = p[2] ^ mask;
+        out[i + 3u] = p[3] ^ mask;
+    }
+    for(; i < words; ++i) out[i] = pattern[i % SFILE10_PATTERN_WORDS] ^ mask;
+    for(i = words * 4u; i < len; ++i) data[i] = (uint8_t)(seed ^ (i * 29u));
+    return 0;
+}
+#endif
+
 struct sfile_file_source {
     struct fs_file_t file;        /* 只读文件系统句柄。 */
     uint32_t offset, position;    /* 源窗口基址与当前文件游标的绝对字节位置。 */
@@ -1163,15 +1258,21 @@ static int sfile_read_file(void *context, uint32_t index, uint8_t *data, unsigne
     return 0;                                      /* 缓冲中的字节可交给组帧逻辑。 */
 }
 
+struct sfile_data_timing {
+    uint64_t source_us, checksum_us;
+};
+
 /**
- * @brief          从指定数据源读取一块并封装发送，可注入首次 CRC 错误。
- * @param  x       [输入输出]当前会话的发送器、计数及链路状态。
- * @param  index   [输入]零基块号，位于当前正文范围内。
- * @param  repair  [输入]true 表示位图要求重发的块。
- * @retval         0 完成，其他值为取数或块交换错误。
- * @note           阶段 1 确定数据块范围 → 2 取得载荷并累计校验 → 3 封装并交换数据块。
+ * @brief          从数据源读取载荷并封装一个 DATA，可注入首次 CRC 错误。
+ * @param  x       [输入输出]当前发送状态及校验计数。
+ * @param  frame   [输出]512 字节发送帧。
+ * @param  index   [输入]当前正文内的零基块号。
+ * @param  repair  [输入]true 表示位图要求重发。
+ * @param  timing  [输入输出]可选的取数、封帧和校验耗时累加器。
+ * @retval         0 完成，其他值为取数错误。
  */
-static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
+static int sfile_prepare_data_measured(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair,
+                                      struct sfile_data_timing *timing)
 {
     /* 阶段 1｜确定数据块范围。x->read_block 在 P4 请求中绑定 p4_spi_read，len 是本块有效字节数。
      * 首发计入 CRC32，位图要求补发时重读同一块并单独计数。 offset：数据块序号转换成相对于本次正
@@ -1183,7 +1284,7 @@ static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
     unsigned int len = x->size - offset;
 
     /* data：直接把文件读入发送块的载荷区，减少一次复制。 */
-    uint8_t *data    = s_swap_tx + SFILE_HEADER;
+    uint8_t *data    = frame + SFILE_HEADER;
     int ret;                       /* ret 接收数据源回读和 SPI 发送结果，读失败时不会发送该块。 */
 
     if(len > SFILE_DATA_BYTES)     /* 剩余正文超过单块容量就截成一块，末块保留实际余数。 */
@@ -1192,14 +1293,26 @@ static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
     }
 
     /* 阶段 2｜取得载荷并累计校验。按全局块号从源文件回读或现场生成，首次与补发共用这一帧空间；主机无需缓存整组 48,000 字节。 */
+    uint32_t start = timing ? k_cycle_get_32() : 0u;
     ret = x->read_block(x->source, index, data, len, repair);
+    uint32_t after_read = 0;
+    if(timing)
+    {
+        after_read = k_cycle_get_32();
+        timing->source_us += k_cyc_to_us_floor32(after_read - start);
+    }
     if(ret)                        /* 源回调读失败时不能组出完整 DATA，立即把错误交回发送循环。 */
     {
         return ret;
     }
 
     /* 生成器补发的恰是注入坏块时登记已修复，实际文件传输跳过此测试标记。 */
-    if(!x->source && repair && index == x->bad_block)
+    bool test_bad_block = index == x->bad_block && (!x->source
+#ifdef SPI_LINK_FILE_BATCH
+                         || x->read_block == sfile10_read_generated
+#endif
+                         );
+    if(repair && test_bad_block)
     {
         /* 命中指定的生成数据坏块时记下已执行补发。 */
         x->repaired_bad_block = true;
@@ -1207,25 +1320,71 @@ static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
 
     if(!repair)                    /* 首发才把本块计入整文件 CRC，重发同一块不能重复累计。 */
     {
-        /* 按原文件顺序累计 CRC32；同一块补发时跳过，整文件校验不会把重发的字节算第二遍。 */
-        x->crc = sfile_crc32(x->crc, data, len);
+        sfile_frame_header(frame, SFILE_MASTER, SFILE_DATA, x->tid, index, 0, len);
+        uint16_t frame_crc = swap_crc(frame, SFILE_HEADER);
+        uint32_t file_crc = x->crc;
+#ifdef SPI_LINK_FILE_BATCH
+        sfile10_data_checksums(data, len, &frame_crc, &file_crc, x->crc_cache);
+#else
+        /* One read of arbitrary file data feeds both checksum accumulators. */
+        for(unsigned int i = 0; i < len; ++i)
+        {
+            uint8_t byte = data[i];
+            frame_crc = swap_crc_step(frame_crc, byte);
+            file_crc = sfile_crc32_step(file_crc, byte);
+        }
+#endif
+        x->crc = file_crc;
+        sfile_put16(frame + SFILE_CRC_OFFSET, frame_crc);
     }
     else
     {
         ++x->resent;               /* 重发次数单列，避免重复把同一数据计入校验。 */
+        sfile_frame(frame, SFILE_MASTER, SFILE_DATA, x->tid, index, 0, len);
     }
 
-    /* 阶段 3｜封装并交换数据块。封装本次数据块，数据 ACK 靠组结束控制取得。 */
-    sfile_frame(s_swap_tx, SFILE_MASTER, SFILE_DATA, x->tid, index, 0, len);
-
-    if(!x->source && !repair &&
-       index == x->bad_block)      /* 仅为生成数据的指定首发块破坏帧尾 CRC，测试缺块修复。 */
+    if(!repair && test_bad_block)  /* 仅为生成数据的指定首发块破坏帧尾 CRC，测试缺块修复。 */
     {
         /* 翻转块尾 CRC 的一位，使接收端按缺块处理。 */
-        s_swap_tx[SFILE_CRC_OFFSET] ^= 1u;
+        frame[SFILE_CRC_OFFSET] ^= 1u;
     }
 
-    return sfile_exchange(x);      /* 发送完成后由组确认位图决定是否还要重发。 */
+    if(timing) timing->checksum_us += k_cyc_to_us_floor32(k_cycle_get_32() - after_read);
+    return 0;
+}
+
+static int sfile_prepare_data(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair)
+{
+    return sfile_prepare_data_measured(x, frame, index, repair, NULL);
+}
+
+static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
+{
+    int ret = sfile_prepare_data(x, s_swap_tx, index, repair);
+
+    return ret ? ret : sfile_exchange(x);
+}
+
+/* 在等待本对 READY 前备齐两个 DATA。次帧仍用同一授权和独立片选。 */
+static int sfile_send_staged_pair(struct sfile_sender *x, uint32_t index)
+{
+    int ret = sfile_prepare_data(x, s_swap_tx, index, false);
+
+    if(!ret)
+    {
+        ret = sfile_prepare_data(x, x->pair_tx, index + 1u, false);
+    }
+    if(!ret)
+    {
+        ret = sfile_exchange(x);
+    }
+    if(ret)
+    {
+        return ret;
+    }
+
+    memcpy(s_swap_tx, x->pair_tx, SWAP_BLOCK_SIZE);
+    return sfile_exchange(x);
 }
 
 /**
@@ -1256,8 +1415,16 @@ static int sfile_send_body(struct sfile_sender *x)
 
         for(i = 0; i < count; ++i)
         {
-            /* 首轮发每一块，按原文件顺序累加 CRC。 */
-            ret = sfile_send_data(x, first + i, false);
+            /* 首发按文件顺序累计 CRC。只在完整授权边界预备两个 DATA。 */
+            if(x->pair_tx && x->paired && !x->half_pair && i + 1u < count)
+            {
+                ret = sfile_send_staged_pair(x, first + i);
+                ++i;
+            }
+            else
+            {
+                ret = sfile_send_data(x, first + i, false);
+            }
 
             /* 本组任何首发块发送失败便停止，避免用 GROUP 查询未完整发送的一组。 */
             if(ret)
@@ -2414,6 +2581,7 @@ static int sfile_run_generated(const struct shell *sh, const char *blocks_arg, c
 
     /* blocks 指定生成多少数据块，bad 是可选坏块的零基编号；有效编号须小于 blocks。 */
     unsigned long blocks, bad;
+    int ret;
     char *end;                          /* end 用于核对块数和坏块号是否完整解析成十进制数。 */
 
     /* 阶段 1｜校验生成块数。生成块数须以数字开头，拒绝空串或有符号前缀。 */
@@ -2454,8 +2622,58 @@ static int sfile_run_generated(const struct shell *sh, const char *blocks_arg, c
     /* 阶段 3｜换算正文字节数并启动传输。生成模式每个数据块都是完整的 480 字节。 */
     x.size = (uint32_t)blocks * SFILE_DATA_BYTES;
 
-    /* 使用此前选择的 RAM/落盘目标及单块/配对模式运行。 */
-    return sfile_run(sh, x, name, pair, hz);
+    if(pair && !name && blocks > 1u)
+    {
+        x.pair_tx = k_heap_alloc(&sys_mem_pool, SWAP_BLOCK_SIZE, K_NO_WAIT);
+        if(!x.pair_tx)
+        {
+            return -ENOMEM;
+        }
+        memset(x.pair_tx, 0, SWAP_BLOCK_SIZE);
+        shell_print(sh, "SPI RAM TX V1.1 staged=2");
+    }
+
+    /* Only the explicit diagnostic build changes spi2rampair's acceptance.
+     * All output is deferred until sfile_run has closed DMA and released READY. */
+#if defined(SPI_LINK_RX_AUDIT) && SPI_LINK_RX_AUDIT
+    if(pair && !name)
+    {
+        struct sfile_rx_audit *a = k_heap_alloc(&sys_mem_pool, sizeof(*a), K_NO_WAIT);
+        if(!a)
+        {
+            if(x.pair_tx) k_heap_free(&sys_mem_pool, x.pair_tx);
+            return -ENOMEM;
+        }
+        memset(a, 0, sizeof(*a));
+        x.rx_audit = a;
+        shell_print(sh, "SPI RX AUDIT V1 strict=1 first_fault=512 pair_boundary=1");
+        ret = sfile_run(sh, x, name, pair, hz);
+        shell_print(sh, "SPI RX AUDIT invalid=%u captured=%u ret=%d",
+                    a->invalid, (unsigned int)a->captured, ret);
+        if(a->captured)
+        {
+            shell_print(sh, "SPI RX FIRST tid=%u frame=%u half=%u tx_type=%u tx_index=%u",
+                        a->tid, a->frame, a->half, a->tx_type, a->tx_index);
+            shell_print(sh, "SPI RX CRC len=%u received=%04x calculated=%04x available=%u",
+                        a->length, a->received_crc, a->calculated_crc,
+                        (unsigned int)a->crc_available);
+            shell_print(sh, "SPI RX FIRST raw bytes=512 offsets=hex");
+            shell_hexdump(sh, a->rx, sizeof(a->rx));
+        }
+        memset(a, 0, sizeof(*a));
+        k_heap_free(&sys_mem_pool, a);
+    }
+    else
+#endif
+    {
+        ret = sfile_run(sh, x, name, pair, hz);
+    }
+    if(x.pair_tx)
+    {
+        memset(x.pair_tx, 0, SWAP_BLOCK_SIZE);
+        k_heap_free(&sys_mem_pool, x.pair_tx);
+    }
+    return ret;
 }
 
 /**
@@ -2526,8 +2744,9 @@ static int shell_spi2rampair(const struct shell *sh, size_t argc, char *argv[])
 
         hz = strtoul(arg, &end, 10);
 
-        /* 频率须完整解析且在 100 kHz～8 MHz 内，越界不提交。 */
-        if(*end || hz < 100000u || hz > 8000000u)
+        /* RAM 压测允许探索至 12.8 MHz；超过已验证的 8 MHz 需实机验证 DMA/FIFO。
+         * 此处限制请求值，实际频率仍由 SPI2 驱动选择不超请求的分频档。 */
+        if(*end || hz < 100000u || hz > 12800000u)
         {
             return -EINVAL;
         }
@@ -2540,6 +2759,12 @@ static int shell_spi2rampair(const struct shell *sh, size_t argc, char *argv[])
     if(argc != 2 && argc != 3)
     {
         return -EINVAL;
+    }
+
+    if(hz > 8000000u)
+    {
+        shell_print(sh, "SPI RAM experimental rate request=%u Hz; validated through 8000000 Hz; see SPI2 readback",
+                    (unsigned int)hz);
     }
 
     /* 指定配对模式，每次 READY 提供两个 512 字节槽。 */

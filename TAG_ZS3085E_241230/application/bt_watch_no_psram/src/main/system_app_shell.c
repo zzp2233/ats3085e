@@ -775,6 +775,12 @@ static int shell_spi2swapblock2(const struct shell *sh, size_t argc, char *argv[
 
 /* 在当前编译单元展开静态处理函数，命令表可直接保存 shell_spi2ram 的地址；map 中该函数归入 system_app_shell.c.obj。 */
 #include "spi_link_file_host.h"
+#ifdef SPI_LINK_FILE_BATCH
+#include "spi_link_file_batch_host.h"
+#endif
+#ifdef SPI_LINK_BATCH_PROBE
+#include "spi_link_batch_probe.h"
+#endif
 #include "spi_link_p4.h"    /* 诊断资源构建从这里接入板端录音上传状态机。 */
 #endif
 
@@ -2992,7 +2998,14 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
 #endif
 
         /* 配对模式每次 READY 连续送两个块，可请求指定时钟。 */
-        SHELL_CMD(spi2rampair, NULL, "UMA503 RAM <1..10000 blocks> [bad block index] [--hz 100000..8000000] (default 4000000)", shell_spi2rampair),
+#ifdef SPI_LINK_BATCH_PROBE
+        SHELL_CMD(spi2batch, NULL, "[rounds=1..1000 [trigger]] UMA503 batch10 RAM throughput at 12.8 MHz", shell_spi2batch),
+#endif
+#ifdef SPI_LINK_FILE_BATCH
+        SHELL_CMD(spi2ram10, NULL, "FILE10 <1..10000 blocks> [bad block] [--ack-crc|--ack-drop] [--crc-flash] at 12.8 MHz", shell_spi2ram10),
+        SHELL_CMD(spi2file10, NULL, "FILE10 <local path> <remote name> at 12.8 MHz", shell_spi2file10),
+#endif
+        SHELL_CMD(spi2rampair, NULL, "UMA503 RAM <1..10000 blocks> [bad block index] [--hz 100000..12800000] (default 4000000; >8MHz experimental)", shell_spi2rampair),
 #endif
 
         /* GPIO61 双边沿只唤醒等待者，发送之前还会核对实际电平。 */

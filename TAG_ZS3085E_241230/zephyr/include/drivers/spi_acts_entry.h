@@ -48,6 +48,16 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
  */
 int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx, uint8_t *rx);
 /**
+ * @brief Copy the last successfully delivered DMA slot without generating clocks.
+ * @param rx Writable 512-byte snapshot destination, separate from DMA storage.
+ * @param completed Receives the number of successfully delivered frames in this session.
+ * @note The session owner must call immediately after a successful transfer, before
+ *       another transfer or close. This is a CPU view of DMA memory, not a wire capture.
+ * @retval 0 on success, -EINVAL for null outputs, -EPERM without a valid completed
+ *         transfer in the active session, -ENOTSUP on unsupported platforms.
+ */
+int spi_acts_spi2_circular_snapshot(const struct device *dev, uint8_t *rx, uint32_t *completed);
+/**
  * @brief       关断 SPI 请求并检查两路 PDMA 是否已停止，然后释放会话锁。
  * @param  dev  [输入]已绑定的 SPI2 设备对象，非空，由设备模型持有。
  * @retval      0 表示通道均已停止，-EINVAL 为会话或设备不匹配，-ENOTSUP 为平台不支持；停止失败优先返回 RX 错误，否则返回 TX 错误。

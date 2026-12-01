@@ -69,6 +69,9 @@ int probe_transfer(void) { return spi_acts_spi2_circular_transfer(&dev,input,out
 int probe_close(void) { return spi_acts_spi2_circular_close(&dev); }
 int probe_active(void) { return spi2_circ.active; }
 int probe_blocks(void) { return spi2_circ.blocks; }
+uint8_t snapshot[512];
+uint32_t snapshot_completed;
+int probe_snapshot(void) { return spi_acts_spi2_circular_snapshot(&dev,snapshot,&snapshot_completed); }
 '''
 
 class Model(old.Model):
@@ -81,6 +84,13 @@ class Model(old.Model):
         self.drain_injected=0
         self.wrap_run_drop=False
         self.wrap_run_stuck=False
+        self.drain_bytes=8
+        self.late_run_drop=False
+        self.drop_at_half=False
+        self.final_pending=None
+        self.final_remaining=None
+        self.stale_tx_remaining=0
+        self.final_tx_remaining=0
         super().__init__()
         self.uc.hook_add(UC_HOOK_CODE,self.on_code)
         self.uc.hook_add(UC_HOOK_MEM_READ,self.on_read)
@@ -96,13 +106,18 @@ class Model(old.Model):
             self.drain_final=(self.read(DMA),self.read(DMA+0x11c))
             pending,remaining=self.drain_final
             self.uc.mem_write(DMA,old.struct.pack('<I',pending&~((1<<16)|1)))
-            self.uc.mem_write(DMA+0x11c,old.struct.pack('<I',(remaining%1024)+8))
-            if self.wrap_run_drop and remaining == 1024:
+            self.uc.mem_write(DMA+0x11c,old.struct.pack('<I',(remaining%1024)+self.drain_bytes))
+            if self.wrap_run_drop and (remaining == 1024 or self.drop_at_half) and not self.late_run_drop:
                 self.uc.mem_write(DMA+0x104,old.struct.pack('<I',0))
+            if self.stale_tx_remaining:
+                self.uc.mem_write(DMA+0x21c,old.struct.pack('<I',self.stale_tx_remaining))
+                self.uc.mem_write(DMA+0x204,old.struct.pack('<I',1))
             self.pending_status=value&~0x40
         super().on_write(uc,access,address,size,value,data)
     def on_read(self,uc,access,address,size,value,data):
         if self.drain_final is not None and address==self.drain_trigger:
+            if self.late_run_drop and (self.drain_final[1]==1024 or self.drop_at_half):
+                self.uc.mem_write(DMA+0x104,old.struct.pack('<I',0))
             # 钩子在加载指令执行前触发；等该指令执行完才标记完成，
             # 让 CPU 本次读取得到完成事件之前的采样值。
             self.drain_due=True
@@ -111,17 +126,20 @@ class Model(old.Model):
             self.uc.mem_write(SPI+4,old.struct.pack('<I',self.pending_status));self.pending_status=None
         if self.drain_due:
             pending,remaining=self.drain_final
-            self.uc.mem_write(DMA,old.struct.pack('<I',pending))
-            self.uc.mem_write(DMA+0x11c,old.struct.pack('<I',remaining))
+            self.uc.mem_write(DMA,old.struct.pack('<I',pending if self.final_pending is None else self.final_pending))
+            self.uc.mem_write(DMA+0x11c,old.struct.pack('<I',remaining if self.final_remaining is None else self.final_remaining))
             self.uc.mem_write(SPI+4,old.struct.pack('<I',0x50))
-            if self.wrap_run_drop and remaining == 1024 and not self.wrap_run_stuck:
+            if self.stale_tx_remaining:
+                self.uc.mem_write(DMA+0x21c,old.struct.pack('<I',self.final_tx_remaining))
+                self.uc.mem_write(DMA+0x204,old.struct.pack('<I',0))
+            if self.wrap_run_drop and (remaining == 1024 or self.drop_at_half) and not self.wrap_run_stuck:
                 self.uc.mem_write(DMA+0x104,old.struct.pack('<I',1))
             self.drain_final=None;self.drain_due=False;self.drain_injected+=1
 
 class RingTests(unittest.TestCase):
     def setUp(self):self.m=Model()
     def check_delayed_rx_drain(self,address):
-        m=self.m;self.assertEqual(m.call('probe_open'),0)
+        m=self.m;m.set('cycle_step',32);self.assertEqual(m.call('probe_open'),0)
         m.drain_trigger=address
         for i in range(4):
             self.assertEqual(m.call('probe_transfer'),0,'block '+str(i))
@@ -151,6 +169,103 @@ class RingTests(unittest.TestCase):
         self.assertEqual(m.call('probe_blocks'),1)
         self.assertEqual(m.call('probe_transfer'),-1)
         self.assertEqual(m.call('probe_close'),0)
+    def test_stale_remaining_40_then_start_zero_recovers(self):
+        self.m.drain_bytes=40
+        self.m.wrap_run_drop=self.m.late_run_drop=True
+        self.check_delayed_rx_drain(DMA+0x104)
+
+    def test_stale_rx_and_tx_counts_then_start_zero_resample(self):
+        m=self.m
+        m.set('cycle_step',32)
+        self.assertEqual(m.call('probe_open'),0)
+        self.assertEqual(m.call('probe_transfer'),0)
+        m.drain_bytes=88
+        m.stale_tx_remaining=24
+        m.wrap_run_drop=m.late_run_drop=True
+        m.drain_trigger=DMA+0x104
+        self.assertEqual(m.call('probe_transfer'),0)
+        self.assertEqual(m.call('probe_blocks'),2)
+        self.assertEqual(m.drain_injected,1)
+        self.assertEqual(m.output(),bytes((j^(j>>8)^0x55)&255 for j in range(512)))
+        self.assertEqual(m.call('probe_close'),0)
+
+    def test_reload_resample_rejects_confirmed_short_tx(self):
+        m=self.m
+        m.set('cycle_step',32)
+        self.assertEqual(m.call('probe_open'),0)
+        self.assertEqual(m.call('probe_transfer'),0)
+        before=m.output()
+        m.drain_bytes=88
+        m.stale_tx_remaining=m.final_tx_remaining=24
+        m.wrap_run_drop=m.late_run_drop=True
+        m.drain_trigger=DMA+0x104
+        self.assertEqual(m.call('probe_transfer'),-5)
+        self.assertEqual(m.call('probe_blocks'),1)
+        self.assertEqual(m.output(),before)
+        self.assertEqual(m.call('probe_close'),0)
+
+    def test_reload_confirmation_requires_complete_boundary_within_grace(self):
+        # START alone cannot prove completion: missing/wrong TC or an incomplete
+        # remaining count must fail, including after START has recovered.
+        for kind in ('stuck', 'missing_tc', 'wrong_event', 'short_rx'):
+            with self.subTest(kind=kind):
+                m=Model()
+                m.set('cycle_step',32)
+                self.assertEqual(m.call('probe_open'),0)
+                self.assertEqual(m.call('probe_transfer'),0)
+                before=m.output()
+                m.drain_bytes=40
+                m.wrap_run_drop=m.late_run_drop=True
+                m.drain_trigger=DMA+0x104
+                if kind=='stuck':m.wrap_run_stuck=True
+                if kind=='missing_tc':m.final_pending=0
+                if kind=='wrong_event':m.final_pending=1<<16
+                if kind=='short_rx':m.final_remaining=40
+                started=m.get('cycles')
+                self.assertEqual(m.call('probe_transfer'),-5)
+                self.assertLess((m.get('cycles')-started)&0xffffffff,32*100)
+                self.assertEqual(m.call('probe_blocks'),1)
+                self.assertEqual(m.output(),before)
+                self.assertEqual(m.call('probe_transfer'),-1)
+                self.assertEqual(m.call('probe_close'),0)
+
+    def test_late_complete_reload_is_not_accepted_after_deadline(self):
+        m=self.m
+        self.assertEqual(m.call('probe_open'),0)
+        self.assertEqual(m.call('probe_transfer'),0)
+        m.set('cycle_step',32*20)
+        m.drain_bytes=40
+        m.wrap_run_drop=m.late_run_drop=True
+        m.drain_trigger=DMA+0x104
+        self.assertEqual(m.call('probe_transfer'),-5)
+        self.assertEqual(m.read(DMA+0x104),1)
+        self.assertEqual(m.read(DMA+0x11c),1024)
+        self.assertEqual(m.call('probe_blocks'),1)
+        self.assertEqual(m.call('probe_close'),0)
+
+    def test_reload_confirmation_survives_cycle_counter_wrap(self):
+        m=self.m
+        self.assertEqual(m.call('probe_open'),0)
+        self.assertEqual(m.call('probe_transfer'),0)
+        m.set('cycle_step',32)
+        m.set('cycles',0xffffffc0)
+        m.drain_bytes=40
+        m.wrap_run_drop=m.late_run_drop=True
+        m.drain_trigger=DMA+0x104
+        self.assertEqual(m.call('probe_transfer'),0)
+        self.assertEqual(m.call('probe_blocks'),2)
+        self.assertEqual(m.call('probe_close'),0)
+
+    def test_half_slot_start_drop_is_not_a_reload(self):
+        m=self.m
+        self.assertEqual(m.call('probe_open'),0)
+        m.drain_bytes=40
+        m.wrap_run_drop=m.late_run_drop=m.drop_at_half=True
+        m.drain_trigger=DMA+0x104
+        self.assertEqual(m.call('probe_transfer'),-5)
+        self.assertEqual(m.call('probe_blocks'),0)
+        self.assertEqual(m.output(),b'\x77'*512)
+        self.assertEqual(m.call('probe_close'),0)
     def test_many_halves_and_wraps_start_rx_once(self):
         m=self.m;self.assertEqual(m.call('probe_open'),0)
         for i in range(10):
@@ -167,6 +282,24 @@ class RingTests(unittest.TestCase):
         self.assertEqual(m.call('probe_close'),0)
         self.assertEqual(m.get('locks'),0);self.assertEqual(m.get('frees'),2)
         self.assertEqual(m.get('invariant_error'),0)
+    def test_snapshot_selects_last_slot_without_clocks_and_rejects_invalid_session(self):
+        m=self.m
+        self.assertEqual(m.call('probe_snapshot'),-1)
+        self.assertEqual(m.call('probe_open'),0)
+        self.assertEqual(m.call('probe_snapshot'),-1)
+        for i in range(4):
+            payload=bytes((i+j)&255 for j in range(512))
+            m.uc.mem_write(m.sym['input'],payload)
+            self.assertEqual(m.call('probe_transfer'),0)
+            self.assertEqual(m.call('probe_snapshot'),0)
+            self.assertEqual(m.get('snapshot_completed'),i+1)
+            self.assertEqual(bytes(m.uc.mem_read(m.sym['snapshot'],512)),bytes(b^0x55 for b in payload))
+            self.assertEqual(m.clock_starts,i+1)
+        m.set('fault',7)
+        self.assertLess(m.call('probe_transfer'),0)
+        self.assertEqual(m.call('probe_snapshot'),-1)
+        self.assertEqual(m.call('probe_close'),0)
+        self.assertEqual(m.call('probe_snapshot'),-1)
     def test_tx_never_reloads_while_rx_does(self):
         m=self.m;self.assertEqual(m.call('probe_open'),0);self.assertEqual(m.call('probe_transfer'),0)
         self.assertTrue(m.read(DMA+0x100)&(1<<18));self.assertFalse(m.read(DMA+0x200)&(1<<18))
@@ -198,9 +331,27 @@ class RingTests(unittest.TestCase):
         self.assertEqual(m.get('frees'),0);self.assertEqual(m.get('locks'),0)
         self.assertEqual(m.call('probe_open'),-5)
     def test_invalid_configuration_before_lock_and_allocation(self):
-        for key,val in [('input_hz',0),('input_hz',8000001),('input_op',0),('input_slave',1),('input_cs',1)]:
+        for key,val in [('input_hz',0),('input_hz',12800001),('input_hz',16000000),('input_op',0),('input_slave',1),('input_cs',1)]:
             m=Model();m.set(key,val);self.assertEqual(m.call('probe_open'),-22)
             self.assertEqual(m.get('allocations'),0);self.assertEqual(m.get('locks'),0)
+            self.assertEqual(m.clock_starts,0)
+    def test_experimental_rates_open_transfer_both_slots_and_close(self):
+        # Run the production circular driver, not the host command's open stub.
+        for hz in (8000000,10666667,12800000):
+            with self.subTest(hz=hz):
+                m=Model();m.set('input_hz',hz)
+                self.assertEqual(m.call('probe_open'),0)
+                self.assertEqual(m.clock_starts,0)
+                for i in range(4):
+                    self.assertEqual(m.call('probe_transfer'),0)
+                    self.assertEqual(m.output(),bytes((j^(j>>8)^0x55)&255 for j in range(512)))
+                    self.assertEqual(m.read(DMA+0x11c),1024 if i&1 else 512)
+                self.assertEqual(m.read(m.sym['start_counts']),1)
+                self.assertEqual(m.clock_starts,4)
+                self.assertEqual(m.call('probe_close'),0)
+                self.assertEqual(m.get('frees'),2)
+                self.assertEqual(m.get('locks'),0)
+                self.assertEqual(m.get('invariant_error'),0)
     def test_nested_session_rejected_and_closed_transfer_rejected(self):
         m=self.m;self.assertEqual(m.call('probe_open'),0)
         self.assertEqual(m.call('probe_open'),-16);self.assertEqual(m.get('locks'),1)
@@ -220,6 +371,8 @@ if __name__=='__main__':
     (out/'spi_types.h').write_text(raw[begin:end],encoding='utf-8')
     h=old.HARNESS.replace('uint32_t block_size, source_address, dest_address;',
         'uint32_t block_size, source_address, dest_address, source_reload_en, dest_reload_en;')
+    h=h.replace('uint32_t k_cycle_get_32(void) { cycles += 8000;',
+                'uint32_t cycle_step=8000; uint32_t k_cycle_get_32(void) { cycles += cycle_step;')
     lo=h.index('int dma_config(');hi=h.index('int dma_stop(',lo)
     h=h[:lo]+CONFIG+h[hi:]+EXTRA
     source=out/'circular_master.c';source.write_text(h,encoding='utf-8');old.ELF=out/'circular_master.elf'
@@ -230,7 +383,7 @@ if __name__=='__main__':
     model_flags=['-fno-if-conversion','-fno-if-conversion2'] if a.opt=='Os' else []
     subprocess.run([str(compiler),'-mcpu=cortex-m4','-mthumb','-'+a.opt,'-Wall','-Wextra','-Werror',
         '-fno-builtin','-ffunction-sections','-fdata-sections','-nostdlib','-Wl,--gc-sections']+model_flags+
-        ['-Wl,--undefined='+n for n in ('probe_reset','probe_open','probe_transfer','probe_close','probe_blocks','probe_timeout_errno')]+
+        ['-Wl,--undefined='+n for n in ('probe_reset','probe_open','probe_transfer','probe_close','probe_blocks','probe_timeout_errno','probe_snapshot')]+
         ['-Wl,-e,probe_reset','-Wl,-Ttext=0x100000','-Wl,-Tdata=0x2ff70000','-Wl,--section-start=.bss=0x2ff71000',
         '-I',str(driver),'-I',str(out),str(source),'-o',str(old.ELF)],check=True)
     unittest.main(argv=[sys.argv[0]],verbosity=2)

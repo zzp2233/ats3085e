@@ -2,6 +2,7 @@
 """Run the actual V11 shell command with an independently modeled two-ACK peer."""
 from pathlib import Path
 import argparse
+import struct
 import subprocess
 import sys
 import unittest
@@ -11,6 +12,23 @@ ROOT=Path(__file__).resolve().parents[1]
 MAIN=ROOT/'TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main'
 STUBS=r'''
 #include "spi_link_file_protocol.h"
+#ifdef SPI_LINK_BATCH_PROBE
+#include "spi_link_batch_protocol.h"
+uint32_t batch_mode, batch_bad_reply_at, batch_slots=SPI_BATCH_SLOTS, batch_blocks=SPI_BATCH_BLOCKS;
+uint32_t batch_later_frame_us=322;
+uint32_t trigger_ctl, trigger_high, trigger_edges, trigger_initialized;
+
+uint32_t batch_bad_offset=510, batch_bad_mask=1, batch_copy_fault, batch_snapshot_error, batch_snapshot_calls;
+uint8_t batch_dma_reply[512];
+static int spi_acts_spi2_circular_snapshot(const struct device *d,uint8_t *rx,uint32_t *completed) {
+ (void)d;++batch_snapshot_calls;
+ if(trigger_initialized && !trigger_high)++invariant_error;
+ if(batch_snapshot_error)return -EIO;
+ memcpy(rx,batch_dma_reply,512);
+ *completed=(transfers-1)%SPI_BATCH_BLOCKS+1;
+ return 0;
+}
+#endif
 static uint8_t circular_reply[2][512];
 uint32_t opens,closes,open_error,close_error,session_active,opened_hz;
 uint32_t file_mode,file_first,file_blocks,file_expected_crc,file_bad,file_repaired,file_finished,fs_calls;
@@ -23,6 +41,10 @@ uint32_t file_ram_started, file_delivery_busy, file_delivery_queries;
 static bool file_delivery_mode;
 uint32_t file_pairs, file_source_size, file_source_offset;
 uint32_t file_shift, file_resyncs, file_resync_fail, file_reset_armed;
+uint32_t audit_inject, audit_half, audit_kind, audit_injected, audit_injected_frame;
+uint8_t audit_expected[512], audit_dump[512];
+uint32_t audit_logged_invalid, audit_logged_frame, audit_logged_half, audit_logged_available;
+uint32_t audit_logged_received, audit_logged_calculated, audit_dumped;
 uint32_t file_rx_fault, file_notice_pending, file_notice_corrupt;
 static uint32_t reset_tid;
 static uint16_t reset_request;
@@ -145,13 +167,46 @@ static int spi_acts_spi2_circular_open(const struct device *d,const struct spi_c
 static int spi_acts_spi2_circular_close(const struct device *d) {
  (void)d;++closes;session_active=0;return close_error?-EIO:0;
 }
+extern uint8_t pair_tx_heap[512];
+uint32_t expect_staged_pair, observed_staged_pair;
 static int spi_acts_spi2_circular_transfer(const struct device *d,const uint8_t *tx,uint8_t *rx) {
  unsigned int slot=transfers&1u;(void)d;
+#ifdef SPI_LINK_BATCH_PROBE
+ if(batch_mode) {
+  if(!session_active || token || !sfile_valid(tx,SFILE_MASTER) || tx[2]!=SFILE_DATA ||
+     sfile_u32(tx+4)!=SPI_BATCH_ID || sfile_u32(tx+8)!=(transfers%SPI_BATCH_BLOCKS) ||
+     swap_u16(tx+12)!=SPI_BATCH_SLOTS || swap_u16(tx+14)!=SFILE_DATA_BYTES ||
+     sfile_u32(tx+SFILE_PAIR_WITNESS_OFFSET)!=SFILE_PAIR_WITNESS)++invariant_error;
+  for(unsigned int i=0;i<SFILE_DATA_BYTES;++i)
+   if(tx[SFILE_HEADER+i]!=(uint8_t)(i*29u))++invariant_error;
+  memset(rx,0,512);
+  sfile_put32(rx+SFILE_HEADER,SPI_BATCH_CRC);
+  sfile_frame(rx,SFILE_SLAVE,SFILE_ACK,SPI_BATCH_ID,SPI_BATCH_BLOCKS,SPI_BATCH_SLOTS,4);
+  ++transfers;
+  if(transfers==batch_bad_reply_at && !batch_copy_fault)rx[batch_bad_offset]^=batch_bad_mask;
+  memcpy(batch_dma_reply,rx,512);
+  if(transfers==batch_bad_reply_at && batch_copy_fault)rx[batch_bad_offset]^=batch_bad_mask;
+  token=(transfers%SPI_BATCH_SLOTS)==0;
+  now_us+=transfers<=SPI_BATCH_BLOCKS ? 322u : batch_later_frame_us;
+  return 0;
+ }
+#endif
  if(file_mode) {
   if(!session_active||token)++invariant_error;
   if(file_paired && sfile_u32(tx+SFILE_PAIR_WITNESS_OFFSET)!=SFILE_PAIR_WITNESS)
    ++invariant_error;
+  if(expect_staged_pair && file_paired && !file_half && tx[2]==SFILE_DATA && !sfile_u32(tx+8)) {
+   if(pair_tx_heap[2]!=SFILE_DATA || sfile_u32(pair_tx_heap+4)!=sfile_u32(tx+4) ||
+      sfile_u32(pair_tx_heap+8)!=1 || !sfile_valid(pair_tx_heap,SFILE_MASTER))++invariant_error;
+   ++observed_staged_pair;
+  }
   memcpy(rx,circular_reply[slot],512);
+  if(audit_inject > audit_injected && file_paired &&
+     tx[2]==SFILE_DATA && (file_half==audit_half || audit_half==2)) {
+   if(audit_kind==1) {rx[14]=255;rx[15]=255;} else rx[24]^=0x3f;
+   if(!audit_injected) {memcpy(audit_expected,rx,512);audit_injected_frame=transfers+1;}
+   ++audit_injected;
+  }
   if(file_shift) {
    unsigned int i;uint8_t a=rx[0],b=rx[1];
    for(i=0;i<510;++i) {rx[i]=rx[i+2];} rx[510]=a;rx[511]=b;
@@ -235,7 +290,12 @@ static int swap_ready_wait_timeout(uint32_t *waited,uint32_t timeout_ms) {
 #define ENOMEM 12
 uint8_t probe_heap[3072];
 uint32_t probe_allocated, probe_alloc_fail;
-uint8_t request_heap[480];
+uint8_t request_heap[480], pair_tx_heap[512];
+#ifdef SPI_LINK_BATCH_PROBE
+static uint8_t batch_heap[SPI_BATCH_SLOTS*512];
+uint32_t batch_allocated;
+#endif
+uint32_t pair_tx_allocated;
 uint32_t request_allocated, request_alloc_fail;
 #define K_NO_WAIT 0
 struct k_heap {int unused;};
@@ -243,6 +303,16 @@ struct k_heap sys_mem_pool;
 static void *k_heap_alloc(struct k_heap *h,size_t n,int timeout) {
  if(h!=&sys_mem_pool || timeout!=K_NO_WAIT)++invariant_error;
  if(probe_alloc_fail || (n==480 && request_alloc_fail))return NULL;
+#ifdef SPI_LINK_BATCH_PROBE
+ if(n==sizeof(batch_heap)) {
+  if(batch_allocated)return NULL;
+  batch_allocated=1;return batch_heap;
+ }
+#endif
+ if(n==sizeof(pair_tx_heap)) {
+  if(pair_tx_allocated)return NULL;
+  pair_tx_allocated=1;memset(pair_tx_heap,0xcc,n);return pair_tx_heap;
+ }
  if(n==480 && probe_allocated) {
   if(request_allocated)return NULL;
   request_allocated=n;memset(request_heap,0xcc,n);return request_heap;
@@ -252,6 +322,15 @@ static void *k_heap_alloc(struct k_heap *h,size_t n,int timeout) {
 }
 static void k_heap_free(struct k_heap *h,void *p) {
  if(h!=&sys_mem_pool)++invariant_error;
+#ifdef SPI_LINK_BATCH_PROBE
+ if(p==batch_heap) {
+  batch_allocated=0;return;
+ }
+#endif
+ if(p==pair_tx_heap) {
+  for(unsigned int i=0;i<sizeof(pair_tx_heap);++i)if(pair_tx_heap[i])++invariant_error;
+  pair_tx_allocated=0;return;
+ }
  if(p==request_heap) {
   for(unsigned int i=0;i<request_allocated;++i)if(request_heap[i])++invariant_error;
   request_allocated=0;return;
@@ -272,12 +351,25 @@ static void k_heap_free(struct k_heap *h,void *p) {
 #define CMU_SPI2CLK 7u
 #define SPI2_REG_BASE 0x100u
 #define GPIO_REG_BASE 0x2000u
+#ifdef SPI_LINK_BATCH_PROBE
+#define SPI_LINK_BATCH_FAULT_GPIO 63u
+#define GPION_CTL(pin) (GPIO_REG_BASE + (pin) * 4u)
+#define GPION_BSR(pin) (GPIO_REG_BASE + 0x210u + (pin) / 32u * 4u)
+#define GPION_BRR(pin) (GPIO_REG_BASE + 0x220u + (pin) / 32u * 4u)
+#define GPIO_CTL_MFP_MASK 0x1fu
+#define GPIO_CTL_GPIO_OUTEN (1u << 6)
+#define GPIO_CTL_GPIO_INEN (1u << 7)
+#define GPIO_CTL_INTC_EN (1u << 20)
+#endif
 uint32_t rng_clock, rng_control, rng_samples, rng_resets, rng_tick_start;
 uint32_t rng_timeout_at, rng_stuck, rng_lock_fail, rng_locked, irq_locked;
 uint32_t rng_clock_writes, rng_low_reads, rng_high_reads;
 static unsigned int irq_lock(void) {++irq_locked;return 0;}
 static void irq_unlock(unsigned int key) {(void)key;--irq_locked;}
 static uint32_t sys_read32(uint32_t reg) {
+#ifdef SPI_LINK_BATCH_PROBE
+ if(reg==GPION_CTL(SPI_LINK_BATCH_FAULT_GPIO))return trigger_ctl;
+#endif
  if(reg==CMU_SPI2CLK || reg==SPI2_REG_BASE || reg==SPI2_REG_BASE+4 ||
     (reg>=GPIO_REG_BASE+57*4 && reg<=GPIO_REG_BASE+60*4))return reg;
  if(!irq_locked || !rng_locked)++invariant_error;
@@ -294,6 +386,21 @@ static uint32_t sys_read32(uint32_t reg) {
  ++invariant_error;return 0;
 }
 static void sys_write32(uint32_t value,uint32_t reg) {
+#ifdef SPI_LINK_BATCH_PROBE
+ if(reg==GPION_CTL(SPI_LINK_BATCH_FAULT_GPIO)) {
+  trigger_ctl=value;
+  if(value&GPIO_CTL_GPIO_OUTEN)trigger_initialized=1;
+  return;
+ }
+ if(reg==GPION_BRR(SPI_LINK_BATCH_FAULT_GPIO)) {
+  trigger_high=0;return;
+ }
+ if(reg==GPION_BSR(SPI_LINK_BATCH_FAULT_GPIO)) {
+  if(!(trigger_ctl&GPIO_CTL_GPIO_OUTEN) || trigger_high || batch_snapshot_calls ||
+     value!=(1u<<31))++invariant_error;
+  trigger_high=1;++trigger_edges;return;
+ }
+#endif
  if(!irq_locked || !rng_locked)++invariant_error;
  if(reg==CMU_SECCLK) {++rng_clock_writes;return;}
  if(reg!=TRNG_CTRL) {++invariant_error;return;}
@@ -304,6 +411,31 @@ static void acts_clock_peripheral_enable(unsigned int id) {(void)id;rng_clock|=1
 static void acts_clock_peripheral_disable(unsigned int id) {(void)id;rng_clock&=~(1u<<CLOCK_ID_SE);}
 static void acts_reset_peripheral(unsigned int id) {(void)id;++rng_resets;}
 #include "spi_link_file_host.h"
+#ifdef SPI_LINK_BATCH_PROBE
+#include "spi_link_batch_probe.h"
+int probe_batch(void) {batch_mode=1;return shell_spi2batch(&shell,1,NULL);}
+int probe_batch_redump(void) {spi_batch_dump_bad(&shell);return 0;}
+int probe_batch_auto(void) {
+ char *argv[]={"spi2batch",arg_count};
+ batch_mode=1;
+ return shell_spi2batch(&shell,2,argv);
+}
+int probe_batch_trigger(void) {
+ char *argv[]={"spi2batch",arg_count,"trigger"};
+ batch_mode=1;
+ return shell_spi2batch(&shell,3,argv);
+}
+int probe_batch_crc(void) {
+ uint16_t delta[SPI_BATCH_INDEX_BITS];
+ const unsigned int indices[]={0,1,7,8,255,256,9992,9999};
+ uint16_t crc=spi_batch_template(s_swap_tx,delta);
+ for(unsigned int i=0;i<sizeof(indices)/sizeof(*indices);++i) {
+  spi_batch_set_index(s_swap_tx,indices[i],crc,delta);
+  if(sfile_u32(s_swap_tx+8)!=indices[i] || !sfile_valid(s_swap_tx,SFILE_MASTER))return -1;
+ }
+ return 0;
+}
+#endif
 uint8_t entropy_output[48];
 int probe_entropy(void) {return sfile_entropy_fill(entropy_output,sizeof(entropy_output));}
 char arg_crc[16], arg_hex[129];
@@ -402,10 +534,68 @@ int probe_pair_missing_rate(void) {
 int probe_circle(void) {char *a[]={"spi2circ",arg_count,arg_gap,arg_hz};return shell_spi2circ(&shell,4,a);}
 '''
 class Model(old.Model):
-    def call(self,name='probe_circle'):return super().call(name, instruction_limit=30000000)
+    def call(self, name='probe_circle', instruction_limit=30000000):
+        return super().call(name, instruction_limit=instruction_limit)
 
 class HostTests(unittest.TestCase):
     def setUp(self):self.m=Model()
+
+    def test_rx_audit_first_bad_reply_fails_after_complete_pair_and_preserves_frame(self):
+        if not a.rx_audit:self.skipTest('RX audit build only')
+        for half,kind in ((0,0),(1,0),(0,1)):
+            m=Model();m.arg('arg_count',6);m.arg('arg_gap','')
+            m.set('audit_inject',1);m.set('audit_half',half);m.set('audit_kind',kind)
+            self.assertEqual(m.call('probe_pair'),-74)
+            self.assertEqual(m.get('audit_logged_invalid'),1)
+            self.assertEqual(m.get('audit_logged_frame'),m.get('audit_injected_frame'))
+            self.assertEqual(m.get('audit_logged_half'),half)
+            self.assertEqual(m.get('audit_logged_available'),int(kind==0))
+            self.assertEqual(m.get('audit_dumped'),1)
+            self.assertEqual(bytes(m.uc.mem_read(m.sym['audit_dump'],512)),
+                             bytes(m.uc.mem_read(m.sym['audit_expected'],512)))
+            if not kind:self.assertNotEqual(m.get('audit_logged_received'),m.get('audit_logged_calculated'))
+            self.assertEqual(m.get('file_finished'),0)
+            self.assertEqual(m.get('file_half'),0)
+            self.assertEqual(m.get('file_resyncs'),1)
+            self.assertEqual(m.get('probe_allocated'),0)
+            self.assertEqual(m.get('request_allocated'),0)
+            self.assertEqual(m.get('invariant_error'),0)
+            # Recovery restores eligibility, not the failed request's result.
+            data=bytes((b^(i*29))&255 for b in range(6) for i in range(480))
+            m.set('file_expected_crc',zlib.crc32(data))
+            self.assertEqual(m.call('probe_pair'),0)
+            self.assertEqual(m.get('audit_logged_invalid'),0)
+            self.assertEqual(m.get('audit_dumped'),1)
+            self.assertEqual(m.get('invariant_error'),0)
+
+    def test_rx_audit_both_slots_keep_first_fault_and_lifetime_count(self):
+        if not a.rx_audit:self.skipTest('RX audit build only')
+        m=self.m;m.arg('arg_count',6);m.arg('arg_gap','')
+        m.set('audit_inject',2);m.set('audit_half',2)
+        self.assertEqual(m.call('probe_pair'),-74)
+        self.assertEqual(m.get('audit_logged_invalid'),2)
+        self.assertEqual(m.get('audit_logged_frame'),m.get('audit_injected_frame'))
+        self.assertEqual(m.get('audit_logged_half'),0)
+        self.assertEqual(bytes(m.uc.mem_read(m.sym['audit_dump'],512)),
+                         bytes(m.uc.mem_read(m.sym['audit_expected'],512)))
+        self.assertEqual(m.get('file_half'),0)
+        self.assertEqual(m.get('file_resyncs'),1)
+        self.assertEqual(m.get('invariant_error'),0)
+
+    def test_rx_audit_allocation_failure_never_opens_dma(self):
+        if not a.rx_audit:self.skipTest('RX audit build only')
+        m=self.m;m.arg('arg_count',4);m.arg('arg_gap','');m.set('probe_alloc_fail',1)
+        self.assertEqual(m.call('probe_pair'),-12)
+        self.assertEqual(m.get('opens'),0)
+        self.assertEqual(m.get('transfers'),0)
+
+    def test_rx_audit_request_allocation_failure_releases_snapshot(self):
+        if not a.rx_audit:self.skipTest('RX audit build only')
+        m=self.m;m.arg('arg_count',4);m.arg('arg_gap','');m.set('request_alloc_fail',1)
+        self.assertEqual(m.call('probe_pair'),-12)
+        self.assertEqual(m.get('opens'),0)
+        self.assertEqual(m.get('probe_allocated'),0)
+        self.assertEqual(m.get('invariant_error'),0)
 
     def test_slave_rx_fault_notice_fails_current_request_then_same_link_works(self):
         m=self.m
@@ -766,7 +956,9 @@ class HostTests(unittest.TestCase):
     def test_pair_rate_and_legacy_default(self):
         for request, bad, expected in [(None, '', 4000000), (100000, '', 100000),
                                        (4000000, '0', 4000000), (8000000, '', 8000000),
-                                       (8000000, '0', 8000000)]:
+                                       (8000000, '0', 8000000),
+                                       (10666667, '', 10666667), (10666667, '0', 10666667),
+                                       (12800000, '', 12800000), (12800000, '0', 12800000)]:
             with self.subTest(request=request, bad=bad):
                 m = Model()
                 m.arg('arg_count', 1)
@@ -780,7 +972,7 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(m.get('file_finished'), 1)
 
     def test_invalid_pair_rate_never_opens_dma(self):
-        for value in ('', '-1', '99999', '8000001', '8000000x'):
+        for value in ('', '-1', '99999', '12800001', '16000000', '12800000x', '4294967296'):
             with self.subTest(value=value):
                 m = Model()
                 m.arg('arg_count', 1)
@@ -790,6 +982,18 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(m.call('probe_pair_missing_rate'), -22)
                 self.assertEqual(m.get('opens'), 0)
 
+    def test_ram_frequency_steps_use_real_soc_divider(self):
+        # Exercise production clock selection, including the 32 MHz / 3 rounding boundary.
+        for request, code in [(8000000, 3), (10000000, 3), (10666666, 3),
+                              (10666667, 2), (12000000, 2), (12800000, 15)]:
+            with self.subTest(request=request):
+                m = Model()
+                m.set('test_clock_request', request)
+                m.set('clock_register', 0xa5000307)
+                self.assertEqual(m.call('probe_requested_clock'), 0)
+                self.assertEqual(m.get('clock_register'), 0xa5000000 | code)
+                self.assertEqual(m.get('clock_writes'), 1)
+
     def test_generated_data_ends_at_full_group_without_fs(self):
         self.check_file(100)
     def test_generated_data_repairs_first_block_of_second_group(self):
@@ -797,11 +1001,14 @@ class HostTests(unittest.TestCase):
     def test_ram_benchmark_negotiates_ram_and_repairs(self):
         self.check_file(101,17,ram=True)
     def test_pair_credits_send_two_per_ready_and_pad_odd_repair(self):
+        self.m.set('expect_staged_pair',1)
         self.check_file(101,17,ram=True,paired=True)
+        self.assertEqual(self.m.get('observed_staged_pair'),1)
         pairs=self.m.get('file_pairs')
         self.assertGreaterEqual(pairs,51)
         self.assertEqual(self.m.get('consumed'),3+pairs)
         self.assertEqual(self.m.get('transfers'),3+2*pairs)
+        self.assertEqual(self.m.get('pair_tx_allocated'),0)
     def test_generated_data_rejects_out_of_range_bad_block(self):
         m=self.m;m.arg('arg_count',100);m.arg('arg_gap',100)
         self.assertEqual(m.call('probe_file'),-22)
@@ -864,8 +1071,171 @@ class HostTests(unittest.TestCase):
         m=self.m;m.arg('arg_count',10000);m.arg('arg_hz',100000);m.set('fail_wait_at',1)
         self.assertEqual(m.call(),-110);self.assertEqual(m.get('opens'),1)
 
+class BatchTests(unittest.TestCase):
+    def test_fixed_payload_crc_template_covers_index_changes(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        self.assertEqual(Model().call('probe_batch_crc'), 0)
+
+    def test_two_complete_commands_share_only_the_boundary_ready(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        blocks = m.get('batch_blocks')
+        slots = m.get('batch_slots')
+        for run in (1, 2):
+            self.assertEqual(m.call('probe_batch', instruction_limit=500_000_000), 0)
+            for name, expected in (
+                ('transfers', blocks * run), ('consumed', blocks // slots * run),
+                ('waits', (blocks // slots + 1) * run), ('token', 1),
+                ('opens', run), ('closes', run), ('batch_allocated', 0), ('invariant_error', 0),
+            ):
+                self.assertEqual(m.get(name), expected, name)
+
+    def test_auto_reports_all_rounds_and_speed_thresholds(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        m.arg('arg_count', 2)
+        m.set('batch_later_frame_us', 400)
+        self.assertEqual(m.call('probe_batch_auto', instruction_limit=1_500_000_000), 0)
+        blocks, slots = m.get('batch_blocks'), m.get('batch_slots')
+        for name, expected in (
+            ('transfers', blocks * 2), ('consumed', blocks // slots * 2),
+            ('opens', 2), ('closes', 2), ('batch_allocated', 0),
+            ('invariant_error', 0), ('token', 1),
+        ):
+            self.assertEqual(m.get(name), expected, name)
+        self.assertEqual(self.auto_summary(m), (2, 2, 3220, 3610, 4000, 1, 1, 0))
+        self.assertEqual(m.get('now_us'), 7_270_000)
+
+    def test_auto_stops_after_a_round_with_a_bad_ack(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        blocks = m.get('batch_blocks')
+        m.arg('arg_count', 3)
+        m.set('batch_bad_reply_at', blocks + 1)
+        self.assertEqual(m.call('probe_batch_auto', instruction_limit=1_500_000_000), -74)
+        self.assertEqual(m.get('transfers'), blocks + 1)
+        self.assertEqual(m.get('opens'), 2)
+        self.assertEqual(m.get('closes'), 2)
+        self.assertEqual(m.get('batch_allocated'), 1)
+        self.assertEqual(self.auto_summary(m), (3, 1, 3220, 3220, 3220, 0, 1, -74))
+        self.assertEqual(m.get('logged_bad_round'), 2)
+        self.assertEqual(m.get('logged_bad_index'), 0)
+        self.assertEqual(m.get('logged_bad_slot'), 0)
+
+    def test_fault_trigger_edges_before_snapshot_and_restores_pin(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        m.arg('arg_count', 2)
+        m.set('batch_bad_reply_at', 1)
+        self.assertEqual(m.call('probe_batch_trigger'), -74)
+        self.assertEqual(m.get('trigger_edges'), 1)
+        self.assertEqual(m.get('trigger_ctl'), 0)
+        self.assertEqual(m.get('trigger_high'), 0)
+        self.assertEqual(m.get('batch_snapshot_calls'), 1)
+        self.assertEqual(m.get('invariant_error'), 0)
+
+    def test_busy_fault_pin_is_left_untouched(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        m.set('trigger_ctl', 1 << 7)
+        self.assertEqual(m.call('probe_batch_trigger'), -16)
+        self.assertEqual(m.get('trigger_ctl'), 1 << 7)
+        self.assertEqual(m.get('trigger_edges'), 0)
+        self.assertEqual(m.get('opens'), 0)
+
+    def test_bad_ack_full_snapshot_fields_and_dma_copy_difference(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        for offset, field in ((0, 'direction'), (1, 'version'), (2, 'command'),
+                              (3, 'reserved'), (4, 'id'), (8, 'blocks'),
+                              (12, 'slots'), (14, 'length'), (16, 'payload_crc32'),
+                              (510, '')):
+            with self.subTest(offset=offset):
+                m = Model()
+                m.set('batch_bad_reply_at', 2)
+                m.set('batch_bad_offset', offset)
+                m.set('batch_copy_fault', 1)
+                self.assertEqual(m.call('probe_batch'), -74)
+                self.assertEqual(m.get('transfers'), 2)
+                self.assertEqual(m.get('batch_snapshot_calls'), 1)
+                self.assertEqual(m.get('logged_bad_index'), 1)
+                self.assertEqual(m.get('logged_bad_slot'), 1)
+                self.assertEqual(m.get('logged_bad_round'), 1)
+                self.assertEqual(m.get('logged_dma_diff'), 1)
+                self.assertEqual(m.get('logged_dma_first'), offset)
+                self.assertEqual(m.get('audit_dumped'), 2)
+                raw = bytes(m.uc.mem_read(m.sym['batch_dma_reply'], 512))
+                bad = bytearray(raw)
+                bad[offset] ^= 1
+                self.assertEqual(bytes(m.uc.mem_read(m.sym['batch_dump_ack'], 512)), bytes(bad))
+                self.assertEqual(bytes(m.uc.mem_read(m.sym['audit_dump'], 512)), raw)
+                name = bytes(m.uc.mem_read(m.sym['logged_bad_field'], 32)).split(b'\0')[0].decode()
+                self.assertEqual(name, field)
+                self.assertEqual(m.get('invariant_error'), 0)
+                # Rejected later commands cannot replace the first snapshot.
+                self.assertEqual(m.call('probe_batch'), -1)
+                m.uc.mem_write(m.sym['s_swap_rx'], b'\x55' * 512)
+                m.call('probe_batch_redump')
+                self.assertEqual(bytes(m.uc.mem_read(m.sym['batch_dump_ack'], 512)), bytes(bad))
+                self.assertEqual(m.get('batch_snapshot_calls'), 1)
+
+    def test_corrupt_length_skips_crc_and_snapshot_failure_keeps_ack(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        m.set('batch_bad_reply_at', 1)
+        m.set('batch_bad_offset', 15)
+        m.set('batch_bad_mask', 2)  # length 4 -> 516 must not be used to read the frame
+        self.assertEqual(m.call('probe_batch'), -74)
+        self.assertEqual(m.get('logged_crc_unavailable'), 1)
+        m = Model()
+        m.set('batch_bad_reply_at', 1)
+        m.set('batch_snapshot_error', 1)
+        m.set('close_error', 1)
+        self.assertEqual(m.call('probe_batch'), -74)
+        self.assertEqual(m.get('audit_dumped'), 1)
+        self.assertEqual(m.get('invariant_error'), 0)
+
+    def test_auto_rejects_invalid_round_counts_before_opening_spi(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        m = Model()
+        for count in ('', '0', '-1', '2x', '1001', '4294967297'):
+            with self.subTest(count=count):
+                m.arg('arg_count', count)
+                self.assertEqual(m.call('probe_batch_auto'), -22)
+                self.assertEqual(m.get('opens'), 0)
+
+    @staticmethod
+    def auto_summary(m):
+        return (*struct.unpack('<7I', m.uc.mem_read(m.sym['logged_batch_auto'], 28)),
+                struct.unpack('<i', m.uc.mem_read(m.sym['logged_batch_auto_error'], 4))[0])
+
+    def test_one_ready_per_batch_and_bad_ack_aborts(self):
+        if not a.batch:
+            self.skipTest('batch RAM probe only')
+        slots = Model().get('batch_slots')
+        for bad_reply, credits in ((1, 1), (slots + 1, 2)):
+            with self.subTest(bad_reply=bad_reply):
+                m = Model()
+                m.set('batch_bad_reply_at', bad_reply)
+                self.assertEqual(m.call('probe_batch'), -74)
+                self.assertEqual(m.get('transfers'), bad_reply)
+                self.assertEqual(m.get('consumed'), credits)
+                self.assertEqual(m.get('invariant_error'), 0)
+                self.assertEqual(m.get('closes'), 1)
+                self.assertEqual(m.get('batch_allocated'), 1)
+                self.assertEqual(m.call('probe_batch'), -1)
+                self.assertEqual(m.get('transfers'), bad_reply)
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,required=True);p.add_argument('--p4-diag',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,required=True);p.add_argument('--p4-diag',action='store_true');p.add_argument('--rx-audit',action='store_true');p.add_argument('--batch', '--batch8', dest='batch', action='store_true');p.add_argument('tests', nargs='*');a=p.parse_args()
     out=a.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     (out/'fs').mkdir(exist_ok=True)
     (out/'drivers/se').mkdir(parents=True,exist_ok=True)
@@ -950,9 +1320,30 @@ static void clock_write(uint32_t value,uint32_t reg) {(void)reg;clock_register=v
 #undef printk
 int probe_https_clock(void) {return acts_clk_set_rate_spi2(SFILE_HTTPS_HZ);}
 int probe_1mhz_clock(void) {return acts_clk_set_rate_spi2(1000000u);}
+uint32_t test_clock_request;
+int probe_requested_clock(void) {return acts_clk_set_rate_spi2(test_clock_request);}
 '''
-    h=h.replace('static void shell_print(', 'uint32_t logged_http_bytes, logged_group_busy, logged_group_wait;\nstatic void shell_print(', 1)
-    h=h.replace('if(prefix(fmt,"SPI10 RESULT"))', '''if(prefix(fmt,"SPI HTTP DATA")) {
+    h=h.replace('static void shell_print(', '''uint32_t logged_http_bytes, logged_group_busy, logged_group_wait;
+uint32_t logged_batch_auto[7];
+uint32_t logged_bad_round, logged_bad_index, logged_bad_slot, logged_dma_diff, logged_dma_first;
+uint32_t logged_crc_unavailable;
+char logged_bad_field[32];
+uint8_t batch_dump_ack[512];
+int logged_batch_auto_error;
+extern uint32_t audit_logged_invalid, audit_logged_frame, audit_logged_half, audit_logged_available;
+extern uint32_t audit_logged_received, audit_logged_calculated, audit_dumped, session_active;
+extern uint8_t audit_dump[512];
+static void shell_print(''', 1)
+    h=h.replace('if(prefix(fmt,"SPI10 RESULT"))', '''if(prefix(fmt,"SPI RX AUDIT invalid=")) {
+        audit_logged_invalid=va_arg(a,unsigned int);
+        if(session_active)++invariant_error;
+    } else if(prefix(fmt,"SPI RX FIRST tid=")) {
+        (void)va_arg(a,unsigned int);audit_logged_frame=va_arg(a,unsigned int);
+        audit_logged_half=va_arg(a,unsigned int);
+    } else if(prefix(fmt,"SPI RX CRC")) {
+        (void)va_arg(a,unsigned int);audit_logged_received=va_arg(a,unsigned int);
+        audit_logged_calculated=va_arg(a,unsigned int);audit_logged_available=va_arg(a,unsigned int);
+    } else if(prefix(fmt,"SPI HTTP DATA")) {
         unsigned int offset, i; const char *hex;
         (void)va_arg(a,unsigned int);offset=va_arg(a,unsigned int);hex=va_arg(a,const char *);
         if(offset!=logged_http_bytes)++invariant_error;
@@ -965,13 +1356,30 @@ int probe_1mhz_clock(void) {return acts_clk_set_rate_spi2(1000000u);}
     } else if(prefix(fmt,"SPI HTTP FLOW")) {
         (void)va_arg(a,unsigned int);logged_group_busy=va_arg(a,unsigned int);
         logged_group_wait=va_arg(a,unsigned int);
+    } else if(prefix(fmt,"SPI BATCH10 FIRST_BAD")) {
+        if(session_active)++invariant_error;
+        logged_bad_round=va_arg(a,unsigned int);logged_bad_index=va_arg(a,unsigned int);
+        (void)va_arg(a,unsigned int);logged_bad_slot=va_arg(a,unsigned int);
+    } else if(prefix(fmt,"SPI BATCH10 ACK_CHECK")) {
+        const char *field=va_arg(a,const char *);unsigned int i=0;
+        while(field[i] && i<31){logged_bad_field[i]=field[i];++i;}logged_bad_field[i]=0;
+    } else if(prefix(fmt,"SPI BATCH10 ACK_CRC16 received=%04x calculated=unavailable")) {
+        ++logged_crc_unavailable;
+    } else if(prefix(fmt,"SPI BATCH10 DMA_COMPARE")) {
+        (void)va_arg(a,unsigned int);logged_dma_diff=va_arg(a,unsigned int);
+        logged_dma_first=va_arg(a,unsigned int);
+    } else if(prefix(fmt,"SPI BATCH10 AUTO requested=")) {
+        for(unsigned int i=0; i<7; ++i) logged_batch_auto[i]=va_arg(a,unsigned int);
+        logged_batch_auto_error=va_arg(a,int);
     } else if(prefix(fmt,"SPI10 RESULT"))''', 1)
     h=h.replace('static void shell_error(const struct shell *s,const char *fmt,...){(void)s;(void)fmt;}',
         'uint32_t logged_blocked; static void shell_error(const struct shell *s,const char *fmt,...){'
         '(void)s;if(prefix(fmt,"SPI11 BLOCKED"))++logged_blocked;}')
     h=h.replace('static void shell_hexdump(const struct shell *s,const void *p,size_t n){(void)s;(void)p;(void)n;}',
         'uint32_t logged_headers; static void shell_hexdump(const struct shell *s,const void *p,size_t n){'
-        '(void)s;(void)p;if(n==16)++logged_headers;}')
+        '(void)s;if(n==16)++logged_headers;'
+        'if(n==512){if(session_active)++invariant_error;'
+        'if(!(audit_dumped&1u))memcpy(batch_dump_ack,p,512);memcpy(audit_dump,p,512);++audit_dumped;}}')
     find='if(prefix(fmt,"SPI10 RESULT"))'
     repl='''if(prefix(fmt,"SPI11 RESULT")){
         (void)va_arg(a,unsigned int);logged_good=va_arg(a,unsigned int);
@@ -979,10 +1387,12 @@ int probe_1mhz_clock(void) {return acts_clk_set_rate_spi2(1000000u);}
     } else if(prefix(fmt,"SPI10 RESULT"))'''
     h=h.replace(find,repl)
     if a.p4_diag:h='#define P4_SPI_DIAG 1\n'+h
+    if a.rx_audit:h='#define SPI_LINK_RX_AUDIT 1\n'+h
+    if a.batch:h='#define SPI_LINK_BATCH_PROBE 1\n'+h
     source=out/'circular_command.c';source.write_text(h,encoding='utf-8');old.ELF=out/'circular_command.elf'
     compiler=Path('D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/app_tools/cross_tools/gcc-arm-none-eabi/bin/arm-none-eabi-gcc.exe')
     subprocess.run([str(compiler),'-mcpu=cortex-m4','-mthumb','-O0','-Wall','-Wextra','-Werror',
         '-fno-builtin','-nostdlib','-Wl,-e,probe_circle','-Wl,-Ttext=0x100000','-Wl,-Tdata=0x20000800',
         '-Wl,--section-start=.bss=0x20002000','-I',str(MAIN),'-I',str(out),
         '-Wno-unused-function',str(source),'-lgcc','-o',str(old.ELF)],check=True)
-    unittest.main(argv=[sys.argv[0]],verbosity=2)
+    unittest.main(argv=[sys.argv[0], *a.tests],verbosity=2)
