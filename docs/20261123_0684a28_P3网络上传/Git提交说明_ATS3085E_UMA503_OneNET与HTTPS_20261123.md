@@ -144,8 +144,8 @@
 | `tests/test_p3_serial_send.py` | 覆盖缺失或错误回执、只装载和结果校验，防止还没装完就 PUT | 随工具提交 |
 | `tests/recording_multipart_p4.py` | 可运行的 PC 参考模型，验证待传片区间、重查及 complete 决策 | 可单独提交为 P4 实验 |
 | `tests/test_recording_multipart_p4.py` | 为参考模型验证多片、403 刷新及响应丢失重查 | 随 P4 实验提交 |
-| `docs/ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md` | 交接文档，收录双端排障、包身份、复测流程与 P4 边界 | 随文档提交 |
-| `docs/Git提交说明_ATS3085E_UMA503_OneNET与HTTPS_20261123.md` | 双端文件清单、证据、回退及可复制七段正文 | 随文档提交 |
+| `docs/20261123_0684a28_P3网络上传/ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md` | 交接文档，收录双端排障、包身份、复测流程与 P4 边界 | 随文档提交 |
+| `docs/20261123_0684a28_P3网络上传/Git提交说明_ATS3085E_UMA503_OneNET与HTTPS_20261123.md` | 双端文件清单、证据、回退及可复制七段正文 | 随文档提交 |
 
 #### UMA503-V7（16 份）
 

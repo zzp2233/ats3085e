@@ -573,9 +573,10 @@ static uint32_t spi2_div_twice(uint32_t code)
  * @param  rate_hz  [输入]请求的 SPI2 频率，单位 Hz。
  * @retval          0：字段回读一致；-ERANGE：低于最慢档；-EIO：源或分频字段回读不符。
  * @note            由 SPI 驱动在获取总线锁后、拉低片选前调用；仅改 SPI2 时钟源和分频字段。
+ * @param  report   [输入] 成功时是否输出本次 SPI2 时钟读回。
  * @note            阶段 1 选择可用分频 → 2 检查频率下限 → 3 写入并核对时钟字段。
  */
-static int acts_clk_set_rate_spi2(uint32_t rate_hz)
+static int acts_clk_set_rate_spi2(uint32_t rate_hz, bool report)
 {
     /* fields：用掩码隔离需更新的字段，写回时保留其余寄存器位。 */
     const uint32_t fields = SPI2_CLK_SRC_MASK | SPI2_CLK_DIV_MASK;
@@ -621,12 +622,26 @@ static int acts_clk_set_rate_spi2(uint32_t rate_hz)
         return -EIO;                        /* 读写不一致时阻止驱动启动该频率的传输。 */
     }
 
-    printk("SPI2: requested %u Hz, HOSC readback %u Hz, CMU_SPI2CLK=0x%x\n", rate_hz,
-           (2u * SPI2_HOSC_HZ) / spi2_div_twice(readback & SPI2_CLK_DIV_MASK),
-           readback);                       /* 以刚刚读出的编码计算实际配置频率，单位 Hz。 */
+    /* 初始化路径记录请求和读回。帧间切频关闭这条成功日志，以免串口占用 DATA 间隙。 */
+    if(report)
+    {
+        printk("SPI2: requested %u Hz, HOSC readback %u Hz, CMU_SPI2CLK=0x%x\n", rate_hz,
+               (2u * SPI2_HOSC_HZ) / spi2_div_twice(readback & SPI2_CLK_DIV_MASK), readback);
+    }
 
     /* 回读通过后向 SPI 驱动报告成功。 */
     return 0;
+}
+
+/**
+ * @brief            按空闲切换 SPI2 的 HOSC 分频并保留寄存器回读。
+ * @param   rate_hz  [输入] 目标 SCK 频率，单位 Hz。
+ * @retval           0 表示配置字段写入并读回通过，负值表示不可配置或字段未写入。
+ * @note             调用方需已持有 SPI2 总线锁，并确认未在发送。安静路径省去成功打印。
+ */
+int clk_set_spi2_rate_quiet(uint32_t rate_hz)
+{
+    return acts_clk_set_rate_spi2(rate_hz, false);
 }
 
 /**
@@ -974,7 +989,7 @@ int clk_set_rate(int clock_id, uint32_t rate_hz)
             break;                              /* 结束本分支，不落入后续case。 */
         case CLOCK_ID_SPI2:
             /* 低频不可达或回读异常时向 SPI 请求返回错误。 */
-            return acts_clk_set_rate_spi2(rate_hz);
+            return acts_clk_set_rate_spi2(rate_hz, true);
         case CLOCK_ID_SPI0:
         case CLOCK_ID_SPI1:
         case CLOCK_ID_SPI3:

@@ -115,6 +115,14 @@
     int clk_set_rate(int clock_id,  uint32_t rate_hz);
 
     /**
+     * @brief            在空闲 SPI2 会话中切换 HOSC 分频。
+     * @param  rate_hz   [输入] 目标 SCK 频率，单位 Hz。
+     * @retval           0 表示配置字段写入并读回成功，负值表示无法配置或字段读回异常。
+     * @note             调用方需持有总线锁并确认片选已释放。省略成功时的打印。
+     */
+    int clk_set_spi2_rate_quiet(uint32_t rate_hz);
+
+    /**
      * @brief            读取由 HOSC 驱动的 SPI2 时钟分频结果。
      * @param  clock_id  [输入] 外设时钟编号。
      * @retval           SPI2、SD0、SD1 或 DMA 编号进入同一 SPI2 回读分支，返回其 HOSC 分频结果（Hz）。非 HOSC 源及其他编号返回 0。

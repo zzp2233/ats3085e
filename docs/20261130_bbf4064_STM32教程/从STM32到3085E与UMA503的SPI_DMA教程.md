@@ -2,7 +2,7 @@
 
 你已经学过两组 STM32 实验。第一组是配置起始地址、宽度和计数，把数据从一个地方搬到另一个地方。第二组是 ADC 多通道扫描，让外设不断提出请求，DMA 按顺序填数组并回到开头。
 
-这份教程沿用你的笔记顺序。先画**数据从哪来、到哪去**，再看**由谁触发、计数怎么变、搬完怎么接下一轮**。最后拿项目里的命令做练习，把一个 SPI 数据块追到 503 的上传任务入口。 [DMA 直接存储器存取](</C:/Users/PC/Desktop/DMA直接存储器存取.pdf>) · [DMA 数据转运与 ADC 多通道](</C:/Users/PC/Desktop/DMA数据转运&DMA+AD多通道.pdf>) · [项目 SPI 调用图](3085E与UMA503_SPI调用图.md#跟着调用点逐步读代码)
+这份教程沿用你的笔记顺序。先画**数据从哪来、到哪去**，再看**由谁触发、计数怎么变、搬完怎么接下一轮**。最后拿项目里的命令做练习，把一个 SPI 数据块追到 503 的上传任务入口。 [DMA 直接存储器存取](</C:/Users/PC/Desktop/DMA直接存储器存取.pdf>) · [DMA 数据转运与 ADC 多通道](</C:/Users/PC/Desktop/DMA数据转运&DMA+AD多通道.pdf>) · [项目 SPI 调用图](../20261127_d104d3a_启动与DMA导读/3085E与UMA503_SPI调用图.md#跟着调用点逐步读代码)
 
 ## 1. 把 ADC 多通道实验换成 SPI 接收
 
@@ -141,4 +141,4 @@ graph LR
 
 [RAM 命令注册](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/system_app_shell.c:2083) · [RAM 命令参数](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_file_host.h:1305) · [首发坏块注入](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_file_host.h:675)
 
-最后用你的 STM32 笔记习惯做一页小结。给 3085E RX、3085E TX 和 503 RX 各画一行，标出 **源地址、目的地址、触发源、计数、完成判据、何时回到原地址**。再从 [项目调用图](3085E与UMA503_SPI调用图.md) 选一笔 DATA，逐个对照这些信息由哪一行配置或检查。
+最后用你的 STM32 笔记习惯做一页小结。给 3085E RX、3085E TX 和 503 RX 各画一行，标出 **源地址、目的地址、触发源、计数、完成判据、何时回到原地址**。再从 [项目调用图](../20261127_d104d3a_启动与DMA导读/3085E与UMA503_SPI调用图.md) 选一笔 DATA，逐个对照这些信息由哪一行配置或检查。

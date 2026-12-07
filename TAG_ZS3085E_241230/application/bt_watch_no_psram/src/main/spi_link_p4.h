@@ -2,12 +2,15 @@
  * Shell 由 shell_p4upload 进入上传业务，io.request 经 p4_spi_request 下沉至 sfile_run_context，再由 p4_spi_receive 回收响应。 */
 #ifndef SPI_LINK_P4_H
 #define SPI_LINK_P4_H
-/* 只有带外部验证资源和配置的 P4 固件才构建本适配层。 */
-#ifdef P4_EMBEDDED_VALIDATION
+#if defined(P4_EMBEDDED_VALIDATION) || defined(P4_LOCAL_UPLOAD)
 #include "p4_upload.h"     /* 业务状态机、录音描述及平台回调约定。 */
+#ifdef P4_EMBEDDED_VALIDATION
 #include "p4_fixture.h"    /* 配套构建提供录音元数据与设备签名所需配置。 */
-#include "p4_fault.h"      /* 每次命令独立的测试模式与触发位图。 */
 #include <sdfs.h>          /* 通过 SDFS 读取 NOR 资源分区内的录音。 */
+#endif
+#if defined(P4_EMBEDDED_VALIDATION) || defined(P4_LOCAL_FAULT_TEST)
+#include "p4_fault.h"      /* 每次命令独立的测试模式与触发位图。 */
+#endif
 
 /* P4 验证包可选择时钟对照；默认 4 MHz，请求 2.3 MHz 时使用 32 MHz HOSC 的 /14（约 2.286 MHz）。 */
 #ifndef P4_SPI_TEST_HZ
@@ -18,6 +21,9 @@
 #if P4_SPI_TEST_HZ != 2300000u && P4_SPI_TEST_HZ != 4000000u
 #error Unsupported P4 SPI test clock
 #endif
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ && P4_SPI_TEST_HZ != SFILE_HTTPS_HZ
+#error Fast FILE10 DATA requires 4 MHz PAIR controls
+#endif
 
     /* 此适配层同步运行在串口 Shell 线程，与 P3 诊断串行执行，避免另分配常驻任务栈。 */
     struct p4_spi_source {
@@ -27,11 +33,30 @@
     };
     struct p4_spi_context {
         const struct shell *shell;      /* 当前执行命令的串口 Shell。 */
+#ifdef P4_LOCAL_UPLOAD
+        bool group200;                 /* 只对本地录音的 PUT 请求扩大 SPI 分组。 */
+#endif
+#if P4_FILE10_PUT
+        /* 本地命令选择的 PUT 注入类型。fired 在同一次 P4 上传的多次请求之间保留。 */
+        enum p4_file10_test file10_test;
+        bool file10_test_fired;
+#if P4_FILE10_PACKED_REAL
+        /* 本地 PUT 的 DATA SCK 请求值，单位 Hz。控制帧仍按 PAIR 节拍发送。 */
+        uint32_t file10_hz;
+#endif
+#endif
         char *response;                 /* 由业务层提供的响应收集空间。 */
         unsigned int capacity, used;    /* 容量与已按连续偏移接收的字节数。 */
         bool response_error;            /* 回调发现乱序、重复、越界时置位。 */
+#if defined(P4_EMBEDDED_VALIDATION) || defined(P4_LOCAL_FAULT_TEST)
         struct p4_fault fault;          /* 当前命令的故障配置及一次性触发记录。 */
+#endif
+#ifdef P4_LOCAL_FAULT_TEST
+        bool pause_after_part;          /* 服务端确认首段后，留出手动重启窗口。 */
+#endif
+#ifdef P4_EMBEDDED_VALIDATION
         bool radio_sent;                /* 避免结果不明确时重复要求从机断开射频。 */
+#endif
 
 #ifdef P4_SPI_WITNESS_TEST
         bool witness_once;    /* 仅在专用验证构建破坏一次设备查询配对的见证字。 */
@@ -184,6 +209,12 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
 
     /* 重置上一次 HTTP 传输的规格、发送器和源视图，回调在同一 Shell 线程同步执行。 */
     memset(http, 0, sizeof(*http));
+#ifdef P4_LOCAL_UPLOAD
+    if(c->group200 && record)
+    {
+        http->group_blocks = SFILE_HTTP_GROUP_MAX;
+    }
+#endif
     memset(x, 0, sizeof(*x));            /* 清除上一次控制交换与配对诊断计数。 */
 
     /* 使之前的录音回读故障不遗留到本次请求。 */
@@ -239,6 +270,25 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
 
     /* 使用通用 HTTP 开始命令，把方法和目标地址交由请求规格描述。 */
     x->delivery_command = SFILE_START_HTTP;
+#if P4_FILE10_PUT
+    /* 分片回读仅用于预签 PUT。三个 POST 和设备查询始终使用 PAIR。 */
+    x->put_file10 = record && !body && !strncmp(spec, "PUT\n", 4);
+
+    /* 仅真实文件 PUT 借用响应区做十帧备帧缓冲。控制规格和响应区独立，避免准备 DATA 时覆盖待发请求。 */
+    if(x->put_file10)
+    {
+        if(capacity < SFILE10_SLOTS * SWAP_BLOCK_SIZE)
+            return P4_ERR_LOCAL;
+        /* 请求规格已独立保存。响应区在正文阶段由发送器独占，FINISH 前归还。 */
+        x->file10_frames = (uint8_t (*)[SWAP_BLOCK_SIZE])response;
+        http->group_blocks = SFILE_GROUP;
+        x->file10_test = c->file10_test;
+        x->file10_test_fired = c->file10_test_fired;
+#if P4_FILE10_PACKED_REAL
+        x->file10_hz = c->file10_hz;
+#endif
+    }
+#endif
     c->response         = response;      /* 保存业务提供的响应缓冲，后续响应页写入这里。 */
     c->capacity         = capacity;      /* 记录响应缓冲可写字节数，接收回调据此拒绝越界页。 */
 
@@ -263,6 +313,10 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
     /* 阶段 3｜运行文件协议会话。sfile_run_context 负责驱动、READY 和远端 FINISH；可选诊断快照在会话结束后输出并释放，避免串口输出扰动时序。
      * 设备交付必须走配对文件协议，时钟由验证构建参数给出。 */
     ret = sfile_run_context(c->shell, x, NULL, true, P4_SPI_TEST_HZ);
+#if P4_FILE10_PUT
+    if(x->put_file10)
+        c->file10_test_fired = x->file10_test_fired;
+#endif
 
 #ifdef P4_SPI_DIAG
     {
@@ -354,6 +408,7 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
  * @retval           0 表示真实成功，负值来自真实适配或一次性模拟的 P4 错误。
  * @note             仅在命令明确指定业务 I/O 注入模式时绑定此包装回调。
  */
+#if defined(P4_EMBEDDED_VALIDATION) || defined(P4_LOCAL_FAULT_TEST)
 static int p4_spi_test_request(void *context, const char *spec, const uint8_t *body,
                                const struct p4_record *record, uint32_t length, char *response,
                                unsigned int capacity, unsigned int *received, unsigned int *http)
@@ -392,17 +447,20 @@ static int p4_spi_test_request(void *context, const char *spec, const uint8_t *b
 
     return ret;
 }
+#endif
 
 /**
  * @brief           通过文件协议设备信息命令读取 UMA503 的标识和当前 UTC。
  * @param  context  [输入输出]调用期间有效的 p4_spi_context。
  * @param  imei     [输出]可写 16 字节，接收 15 位 IMEI 和结尾零。
  * @param  utc      [输出]非空，UTC 整秒。
+ * @param  restart  [输入]此次未发设备查询能否在同步并清理后返回重新查询的原因。
  * @retval          0 成功，P4_ERR_LINK 为事务失败或验证注入，P4_ERR_PROTOCOL 为版本不符。
+ * @retval          SFILE_DEVICE_QUERY_RESTART 仅首次 init 启用，旧事务由 sfile_run_context 回收完毕。
  * @note            20 字节载荷含版本、4 字节小端 UTC 及 15 位 IMEI，日志仅输出后四位。
  * @note            阶段 1 准备独立查询 → 2 执行配对查询 → 3 解码身份与时钟。
  */
-static int p4_spi_device(void *context, char imei[16], uint32_t *utc)
+static int p4_spi_query_device(void *context, char imei[16], uint32_t *utc, bool restart)
 {
     struct p4_spi_context *c = context;           /* c：使用本次上传独有的设备信息查询上下文。 */
     uint8_t *info            = c->device_info;    /* info：借用堆对象中的 20 字节输出区。 */
@@ -421,6 +479,7 @@ static int p4_spi_device(void *context, char imei[16], uint32_t *utc)
 
     /* 接收固定格式的设备信息，返回后才能从中读取 IMEI 和 UTC。 */
     x->device_info      = info;
+    x->retry_unsent_device = restart;             /* 此标记只随本次查询发送器存活。 */
 
     /* 请求设备身份和时间，使从机按设备查询而非文件上传应答。 */
     x->delivery_command = SFILE_DEVICE_INFO;
@@ -450,10 +509,20 @@ static int p4_spi_device(void *context, char imei[16], uint32_t *utc)
     }
 #endif
 
+    /* 只透传启动恢复专用原因。SPI 层已经归还旧事务资源，首次 init 方可决定再查。 */
+    if(ret == SFILE_DEVICE_QUERY_RESTART)
+    {
+        return ret;
+    }
+
     /* 设备信息事务失败时按链路错误返回，不能继续使用应答中的标识。 */
     if(ret)
     {
         /* 文件链路查询未能完成，上层不可使用设备标识或 UTC。 */
+#if P4_INIT_TRACE
+        shell_print(c->shell, "P4INIT L tid=%u device_spi=%d p4_device=%d signed_post_http=0",
+                    x->tid, ret, P4_ERR_LINK);
+#endif
         return P4_ERR_LINK;
     }
 
@@ -472,6 +541,44 @@ static int p4_spi_device(void *context, char imei[16], uint32_t *utc)
     shell_print(c->shell, "P4 DEVICE utc=%u imei_suffix=%.4s", *utc, imei + 11);
     p4_spi_stack(c, "DEVICE");                    /* 在设备查询结束而接近签名路径时记录栈余量。 */
     return 0;                                     /* IMEI 和 UTC 已取出，内容格式由签名方再校验。 */
+}
+
+/**
+ * @brief           为对账 init 或 complete 查询一次设备身份和时钟。
+ * @param  context  [输入输出]本次上传独占的 p4_spi_context。
+ * @param  imei     [输出]可写 16 字节，保存设备标识及末尾零字节。
+ * @param  utc      [输出]非空，接收 UTC 整秒。
+ * @retval          0 成功，其余为设备查询或协议错误，SPI 层负责回收事务。
+ */
+static int p4_spi_device(void *context, char imei[16], uint32_t *utc)
+{
+    return p4_spi_query_device(context, imei, utc, false);
+}
+
+/**
+ * @brief           为首次 init 查询设备身份，必要时用新事务号重新查询一次。
+ * @param  context  [输入输出]本次上传独占的 p4_spi_context。
+ * @param  imei     [输出]可写 16 字节，保存设备标识及末尾零字节。
+ * @param  utc      [输出]非空，接收 UTC 整秒。
+ * @retval          0 成功，其余为设备查询或协议错误，失败按原路径退出。
+ * @note            先查询，再识别 SPI 层已回收且未发送的旧事务。第二次调用关闭许可，进入前即用掉预算。
+ */
+static int p4_spi_first_device(void *context, char imei[16], uint32_t *utc)
+{
+    struct p4_spi_context *c = context;                               /* 本次上传独占的发送器和日志端口。 */
+    int ret                  = p4_spi_query_device(c, imei, utc, true); /* 首次查询返回结果或启动恢复原因。 */
+
+    /* 仅已回收的启动恢复事务需要再查，普通链路错、设备拒绝和协议错直接返回。 */
+    if(ret != SFILE_DEVICE_QUERY_RESTART)
+    {
+        return ret;
+    }
+
+    /* 原事务已结束。先保存旧号，再调用无重试许可的查询，SPI 层为新查询分号并负责收尾。 */
+    const uint32_t old_tid = c->sender.tid;
+    ret                    = p4_spi_device(c, imei, utc);
+    shell_print(c->shell, "P4 DEVICE RETRY old_tid=%u new_tid=%u ret=%d", old_tid, c->sender.tid, ret);
+    return ret;
 }
 
 /**
@@ -530,6 +637,64 @@ static uint32_t p4_spi_now(void *context)
     return k_uptime_get_32();    /* 返回单调毫秒计数，供网络期限和退避计算。 */
 }
 
+/* 工作区、SPI 上下文、记录和回调的生命周期一致，回调只在此对象仍存活时使用。 */
+struct p4_spi_job {
+    struct p4_work work;
+    struct p4_spi_context context;
+    struct p4_record record;
+    struct p4_io io;
+};
+
+/**
+ * @brief        清空上传工作区并绑定 P4 状态机所需的 SPI、取熵和时间回调。
+ * @param   job  [输入输出] 本次 Shell 独占的上传对象。
+ * @param   sh   [输入] 本次事件日志的 Shell 实例。
+ * @retval       无
+ */
+static void p4_spi_bind(struct p4_spi_job *job, const struct shell *sh)
+{
+    memset(job, 0, sizeof(*job));
+    job->context.shell = sh;
+    job->io = (struct p4_io){
+        .context = &job->context,
+        .device = p4_spi_device,
+        .first_device = p4_spi_first_device,    /* 仅此次上传首次 init 使用的设备查询入口。 */
+        .random = p4_spi_random,
+        .request = p4_spi_request,
+        .event = p4_spi_event,
+        .sleep_ms = p4_spi_sleep,
+        .now_ms = p4_spi_now,
+    };
+}
+
+/**
+ * @brief           逐字节擦除上传工作区中的暂存数据。
+ * @param   buffer  [输入输出] 可写的暂存区。
+ * @param   size    [输入] 要擦除的字节数。
+ * @retval          无
+ * @note            经 volatile 指针写入，保留归还堆前的擦除动作。
+ */
+static void p4_clear_memory(void *buffer, size_t size)
+{
+    volatile uint8_t *bytes = buffer;
+
+    /* 归还工作区前擦除签名请求头、URL 与响应内容。 */
+    for(size_t i = 0; i < size; ++i)
+    {
+        bytes[i] = 0;
+    }
+}
+
+#ifdef P4_LOCAL_UPLOAD
+#include "spi_link_p4_local.h"
+#endif
+
+#ifdef P4_EMBEDDED_VALIDATION
+struct p4_embedded_job {
+    struct p4_spi_job spi;
+    char spec[P4_SPEC_MAX + 1];
+};
+
 /**
  * @brief           按绝对偏移回读 NOR 资源分区中的录音。
  * @param  context  [输入输出]已打开的 sd_file。
@@ -554,13 +719,6 @@ static int p4_resource_read(void *context, uint32_t offset, uint8_t *data, unsig
     /* 短读即失败，不能将部分数据当完整源块。 */
     return sd_fread(file, data, (int)size) == (int)size ? 0 : -EIO;
 }
-    struct p4_spi_job {
-        struct p4_work work;              /* 所有请求共用的签名、响应及业务状态。 */
-        struct p4_spi_context context;    /* 平台回调的运行上下文。 */
-        struct p4_record record;          /* 当前命令覆盖 ID 和读取回调后的源记录副本。 */
-        struct p4_io io;                  /* 引擎实际调用的函数表。 */
-    };
-
 /**
  * @brief        打开 NOR 录音、绑定平台回调并同步执行 P4 上传和对账。
  * @param  sh    [输入]本次命令的有效 Shell 实例。
@@ -573,7 +731,6 @@ static int p4_resource_read(void *context, uint32_t offset, uint8_t *data, unsig
  */
 static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
 {
-    struct p4_spi_job *job;             /* job 指向堆上的本次上传任务。 */
     struct p4_record *record;           /* record 指向 job 内的录音元数据。 */
 
     /* local_id 默认取配套录音的业务 ID。 */
@@ -680,18 +837,18 @@ static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
     }
 
     /* 一次从系统堆申请整个任务工作区，不占 Shell 的小栈。 */
-    job = k_heap_alloc(&sys_mem_pool, sizeof(*job), K_NO_WAIT);
+    struct p4_embedded_job *storage = k_heap_alloc(&sys_mem_pool, sizeof(*storage), K_NO_WAIT);
 
     /* 无法从 sys_mem_pool 取得完整任务时关闭已经打开的录音，返回 -ENOMEM。 */
-    if(!job)
+    if(!storage)
     {
         sd_fclose(file);                /* 堆申请失败，立即关闭已经取得的资源。 */
-        shell_error(sh, "P4 FAIL memory need=%u; no network request sent", (unsigned int)sizeof(*job));
+        shell_error(sh, "P4 FAIL memory need=%u; no network request sent", (unsigned int)sizeof(*storage));
         return -ENOMEM;                 /* 明确返回内存不足，设备端此时还没有发请求。 */
     }
 
-    memset(job, 0, sizeof(*job));       /* 清除故障标志、回调及跨阶段临时区。 */
-    job->context.shell = sh;            /* 保存本条命令的 Shell 用于诊断事件输出。 */
+    struct p4_spi_job *job = &storage->spi;
+    p4_spi_bind(job, sh);
 
 #ifdef P4_SPI_WITNESS_TEST
 
@@ -716,21 +873,6 @@ static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
 
     /* 保存发给服务器的分片大小提示，实际发送范围取自 init 响应。 */
     record->part_size = part_size;
-
-    /* 所有引擎回调共享同一个任务私有上下文。 */
-    job->io.context   = &job->context;
-
-    /* 每笔签名都从 UMA503 取设备信息，从 ATS 硬件取随机数。 */
-    job->io.device = p4_spi_device;     /* 提供 UMA503 的设备身份和时间，用于生成签名请求。 */
-    job->io.random = p4_spi_random;     /* 用 ATS 的随机数入口提供签名所需的随机输入。 */
-
-    /* 请求指向 SPI 实际交付；阶段事件输出到当前 Shell。 将网络请求交给 SPI 适配器，由 UMA503 执
-     * 行实际 HTTPS 事务。
-     */
-    job->io.request  = p4_spi_request;
-    job->io.event    = p4_spi_event;    /* 将业务阶段通知交给 Shell，使终端显示上传和对账进度。 */
-    job->io.sleep_ms = p4_spi_sleep;    /* 退避等待使用内核的毫秒休眠实现。 */
-    job->io.now_ms   = p4_spi_now;      /* 恢复窗口按单调运行时间计算，分开处理墙钟 UTC。 */
 
     /* 指定故障模式才安装相应注入操作；为零时沿用正常 SPI 请求回调。 */
     if(fault)
@@ -763,7 +905,7 @@ static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
                 P4_NETWORK_BACKOFF_MAX_MS);
 
     /* 阶段 4｜运行上传并回收。p4_upload_run 同步完成才关闭录音，随后核对故障是否命中、擦除工作区并归还堆；最终 Shell 状态反映这次任务。 */
-    ret = p4_upload_run(&job->work, record, p4_fixture_key, p4_fixture_key_size, &job->io);
+    ret = p4_upload_run(&job->work, storage->spec, record, p4_fixture_key, p4_fixture_key_size, &job->io);
     sd_fclose(file);                    /* 业务引擎已退出，才能释放录音资源句柄。 */
 
     /* 两种射频场景只报告指令是否已下发，对端实际断网与恢复需查看 503 侧结果。 */
@@ -782,20 +924,11 @@ static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
                     job->context.fault.fired == (unsigned int)fault ? "TRIGGERED" : "NOT_FULLY_TRIGGERED",
                     (unsigned int)fault, job->context.fault.fired);
     }
-    {
-        /* 对整块任务工作区使用逐字节可观察写入。 */
-        volatile uint8_t *p = (volatile uint8_t *)job;
-        unsigned int i;
-
-        /* 通过 volatile 写擦除签名、响应及规格临时数据，再归还堆。 */
-        for(i = 0; i < sizeof(*job); ++i)
-        {
-            p[i] = 0;
-        }
-    }
-    k_heap_free(&sys_mem_pool, job);    /* 擦除后才把本次任务归还共享堆。 */
+    p4_clear_memory(storage, sizeof(*storage));
+    k_heap_free(&sys_mem_pool, storage);
     shell_print(sh, "P4 RESULT %s bytes=%u id=%s", ret ? "FAIL" : "PASS", p4_fixture.size, local_id);
     return ret;
 }
+#endif
 #endif
 #endif

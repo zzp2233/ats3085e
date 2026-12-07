@@ -348,7 +348,7 @@
 			<enable_encryption>false</enable_encryption>
 			<enable_ota>false</enable_ota>
 			<enable_raw>false</enable_raw>
-			<enable_dfu>true</enable_dfu>
+			<enable_dfu>false</enable_dfu>
 			<storage_id>0</storage_id>
 			<mirror_id>0</mirror_id>
 		</partition>

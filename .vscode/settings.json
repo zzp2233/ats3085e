@@ -25,5 +25,6 @@
 
   // 串口内容可一键保存到该目录，方便事后复盘
   "vscode-serial-monitor.logFileDirectory": "D:\\ats3085e\\logs",
-  "vscode-serial-monitor.outputFontSize": 13
+  "vscode-serial-monitor.outputFontSize": 13,
+  "cmake.sourceDirectory": "D:/ats3085e/TAG_ZS3085E_241230/framework/sensor"
 }

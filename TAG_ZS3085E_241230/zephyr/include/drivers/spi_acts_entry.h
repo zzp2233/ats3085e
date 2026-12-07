@@ -47,6 +47,15 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
  * @note        调用者按当前单块或配对规则取得 READY。函数同步等待有限 TX、持续重载的 RX 和 SPI 线路均达到本槽的结束条件，将 512 字节复制到 rx 后才返回成功。硬件故障后须 close。
  */
 int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx, uint8_t *rx);
+/* 仅会话所有者可在两帧之间调用。成功表示 HOSC 回读为指定频率，RX 环保持运行。 */
+/**
+ * @brief        在两帧之间切换 SPI2 的 SCK，保持 RX DMA 环运行。
+ * @param   dev  [输入] 当前会话绑定的 SPI2 设备。
+ * @param   hz   [输入] 目标 SCK 频率，单位 Hz。
+ * @retval       0 表示读回目标 Hz。-EPERM 表示会话不可用，-EBUSY 表示控制器未空闲，-ERANGE 表示频率读回不符，-ENOTSUP 表示未构建硬件路径。
+ * @note         由拥有会话的发送路径在片选已释放且 FIFO 为空时调用。
+ */
+int spi_acts_spi2_circular_set_rate(const struct device *dev, uint32_t hz);
 /**
  * @brief Copy the last successfully delivered DMA slot without generating clocks.
  * @param rx Writable 512-byte snapshot destination, separate from DMA storage.

@@ -20,6 +20,10 @@
 
 /* 普通 ACK 载荷共 15 字节，即原命令、处理状态和 13 字节接收位图。收到 ACK 后仍须读取状态。 */
 #define SFILE_ACK_BYTES (2u + SFILE_BITMAP)
+#define SFILE_HTTP_GROUP200_FLAG 0x8000u /* START_HTTP 规格长度高位，明确请求 200 块。 */
+/* HTTPS 可协商每组最多 200 个 DATA 块。缺块位图以每块一位计算容量。 */
+#define SFILE_HTTP_GROUP_MAX 200u
+#define SFILE_HTTP_GROUP_BITMAP ((SFILE_HTTP_GROUP_MAX + 7u) / 8u)
 
 /* 设备信息为版本、4 字节小端 UTC 秒数、15 个 ASCII 数字的 IMEI。 */
 #define SFILE_DEVICE_INFO_BYTES 20u

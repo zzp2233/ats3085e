@@ -373,6 +373,7 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     /* 阶段 1｜核对帧和会话。sfile_exchange 或 shell_spi2circ 交付一对 512 字节缓冲。
      * 会话无效报 -EPERM，缓冲为空报 -EINVAL；均不碰硬件，所有权仍在打开者。
      */
+    /* 要求会话已打开、未锁存故障且设备匹配。否则无权碰该会话的控制器。 */
     if(!spi2_circ.active || spi2_circ.failed || dev != spi2_circ.dev)
     {
         return -EPERM;
@@ -593,8 +594,37 @@ fail:
            spi2_circ_rc(spi2_circ.rxch), spi2_circ_rc(spi2_circ.txch));
     return ret;
 }
-/* Fault-only observation: transfer has stopped the finite TX clock source, so
- * the last delivered slot remains stable until the owner starts another frame. */
+/* 只有前一帧释放 CS 且收发 FIFO 清空后，才允许改分频。 */
+/**
+ * @brief        在两帧之间切换 SPI2 的 SCK，保持 RX DMA 环运行。
+ * @param   dev  [输入] 当前会话绑定的 SPI2 设备。
+ * @param   hz   [输入] 目标 SCK 频率，单位 Hz。
+ * @retval       0 表示读回目标 Hz。-EPERM 表示会话不可用，-EBUSY 表示控制器未空闲，-ERANGE 表示频率读回不符，-ENOTSUP 表示未构建硬件路径。
+ * @note         由拥有会话的发送路径在片选已释放且 FIFO 为空时调用。
+ */
+int spi_acts_spi2_circular_set_rate(const struct device *dev, uint32_t hz)
+{
+    if(!spi2_circ.active || spi2_circ.failed || dev != spi2_circ.dev)
+        return -EPERM;
+
+    struct acts_spi_controller *spi = DEV_CFG(dev)->spi;
+    const uint32_t ctrl = spi->ctrl;
+    const uint32_t status = spi->status;
+    const uint32_t fifo_empty = SPI_STATUS_RX_EMPTY | SPI_STATUS_TX_EMPTY;
+
+    /* 用 SPI 控制与状态字段确认 CS 已释放、写模式及 TX 请求关闭、无忙或错误且两个 FIFO 都为空。任一条件不符即拒绝切频。 */
+    if(!(ctrl & SPI_CTL_SS) || (ctrl & (SPI_CTL_WR_MODE_MASK | SPI_CTL_TX_DRQ_EN)) ||
+       (status & (SPI_STATUS_BUSY | SPI_STATUS_ERR_MASK)) || (status & fifo_empty) != fifo_empty)
+        return -EBUSY;
+
+    /* 只改 HOSC 分频字段。再次读回实际 Hz，拒绝使用未达到目标的频率。 */
+    int ret = clk_set_spi2_rate_quiet(hz);
+    if(ret)
+        return ret;
+    return clk_get_rate(CLOCK_ID_SPI2) == hz ? 0 : -ERANGE;
+}
+
+/* 在会话所有者发起下一帧前，最近一次交付的 RX 槽保持可供取证。 */
 int spi_acts_spi2_circular_snapshot(const struct device *dev, uint8_t *rx, uint32_t *completed)
 {
     if(!rx || !completed)
@@ -611,6 +641,20 @@ int spi_acts_spi2_circular_snapshot(const struct device *dev, uint8_t *rx, uint3
     return 0;
 }
 #else    /* 未编译硬件路径时保留同名公共入口。 */
+/**
+ * @brief        在两帧之间切换 SPI2 的 SCK，保持 RX DMA 环运行。
+ * @param   dev  [输入] 当前会话绑定的 SPI2 设备。
+ * @param   hz   [输入] 目标 SCK 频率，单位 Hz。
+ * @retval       0 表示读回目标 Hz。-EPERM 表示会话不可用，-EBUSY 表示控制器未空闲，-ERANGE 表示频率读回不符，-ENOTSUP 表示未构建硬件路径。
+ * @note         由拥有会话的发送路径在片选已释放且 FIFO 为空时调用。
+ */
+int spi_acts_spi2_circular_set_rate(const struct device *dev, uint32_t hz)
+{
+    ARG_UNUSED(dev);
+    ARG_UNUSED(hz);
+    return -ENOTSUP;
+}
+
 int spi_acts_spi2_circular_snapshot(const struct device *d, uint8_t *r, uint32_t *completed)
 {
     ARG_UNUSED(d);

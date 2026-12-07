@@ -36,6 +36,7 @@ uint32_t file_stream_fail, file_aborts, file_http_status;
 static bool file_https, file_http;
 uint32_t http_meta, http_written;
 uint32_t http_expected_size=540, http_response_size=805, http_ram_spec;
+uint32_t http_group_mode, http_group_actual, http_group_ends, http_group_starts;
 uint8_t http_expected_spec[3072];
 uint32_t file_ram_started, file_delivery_busy, file_delivery_queries;
 static bool file_delivery_mode;
@@ -53,14 +54,33 @@ static unsigned int file_pair_arm, file_half;
 static bool file_paired;
 static uint8_t file_pair_scratch[512];
 static uint32_t file_bad_index;
-static uint8_t file_seen[SFILE_BITMAP], file_reply[512];
+static uint8_t file_seen[SFILE_HTTP_GROUP_BITMAP], file_reply[512];
+#ifdef TEST_INIT_RECOVERY
+uint32_t boot_beacons, boot_frames, boot_failed, ready_end_error, device_queries, device_status;
+uint32_t device_tid, retry_count, retry_old_tid, retry_new_tid, retry_result;
+static uint32_t boot_tid, boot_challenge;
+static uint16_t boot_request;
+static unsigned int boot_phase;
+static int swap_ready_begin_internal(bool probe) {
+ (void)probe;s_ready_used=true;return 0;
+}
+static int swap_ready_boot_probe(void) {
+ if(!boot_beacons)return 0;
+ --boot_beacons;boot_phase=0;file_paired=false;file_half=0;token=1;return 1;
+}
+#endif
+static unsigned int peer_group_limit(void) { return http_group_actual ? http_group_actual : SFILE_GROUP; }
+static unsigned int peer_group_count(void) {
+ unsigned int remaining=file_blocks-file_first, limit=peer_group_limit();
+ return remaining<limit ? remaining : limit;
+}
 static void file_peer(const uint8_t *tx, uint8_t *slot) {
  uint8_t cmd=tx[2], status=SFILE_OK;
  uint32_t index=sfile_u32(tx+8);
  unsigned int i, ack_len=SFILE_ACK_BYTES;
  if(cmd==SFILE_DATA) {
   unsigned int b=index-file_first;
-  if((file_http && http_meta!=http_expected_size) || b>=SFILE_GROUP || index>=file_blocks) {++invariant_error;return;}
+  if((file_http && http_meta!=http_expected_size) || b>=peer_group_limit() || index>=file_blocks) {++invariant_error;return;}
   if(!sfile_valid(tx,SFILE_MASTER)) {++file_bad;file_bad_index=index;return;}
   if(file_delivery_busy)++invariant_error;
   for(i=0;i<swap_u16(tx+14);++i) {
@@ -78,8 +98,8 @@ static void file_peer(const uint8_t *tx, uint8_t *slot) {
    ++file_delivery_queries;
    if(!--file_delivery_busy) {
     if (!file_stream_fail) {
-     file_first+=sfile_group_count(file_blocks,file_first);
-     memset(file_seen,0,SFILE_BITMAP);
+     file_first+=peer_group_count();
+     memset(file_seen,0,sizeof(file_seen));
     }
     file_reply[SFILE_HEADER+1]=file_stream_fail ? SFILE_SEND_FAILED : SFILE_OK;
     sfile_frame(file_reply,SFILE_SLAVE,SFILE_ACK,sfile_u32(tx+4),index,swap_u16(tx+12),SFILE_ACK_BYTES);
@@ -97,8 +117,18 @@ static void file_peer(const uint8_t *tx, uint8_t *slot) {
   if(cmd!=SFILE_START) {
    ++file_ram_started;
    if (file_http) {
+    unsigned int field=swap_u16(tx+SFILE_HEADER+SFILE_HTTPS_START_FIXED);
+    ++http_group_starts;
+    if(field&SFILE_HTTP_GROUP200_FLAG) {
+     if(http_group_mode==3)status=SFILE_INVALID;
+     else {
+      http_group_actual=http_group_mode==2 ? SFILE_GROUP : SFILE_HTTP_GROUP_MAX;
+      file_reply[SFILE_HEADER+2]=http_group_actual;
+     }
+     field &= ~SFILE_HTTP_GROUP200_FLAG;
+    }
     if (swap_u16(tx+14)!=SFILE_HTTPS_START_FIXED+2 ||
-        swap_u16(tx+SFILE_HEADER+SFILE_HTTPS_START_FIXED)!=http_expected_size) ++invariant_error;
+        field!=http_expected_size) ++invariant_error;
    } else if (file_https) {
     static const char url[]="https://recorder.example/put";
     if(swap_u16(tx+14)!=SFILE_HTTPS_START_FIXED+sizeof(url)-1)++invariant_error;
@@ -107,9 +137,12 @@ static void file_peer(const uint8_t *tx, uint8_t *slot) {
    } else if(swap_u16(tx+14)!=(cmd==SFILE_START_STREAM ? 12 : (cmd==SFILE_START_DELIVERY ? 8 : 4)))
     ++invariant_error;
   }
-  if((cmd==SFILE_START_PAIR || cmd==SFILE_START_DELIVERY || cmd==SFILE_START_STREAM || cmd==SFILE_START_HTTPS || cmd==SFILE_START_HTTP || cmd==SFILE_DEVICE_INFO) && !file_paired)file_pair_arm=3;
+  if((cmd==SFILE_START_PAIR || cmd==SFILE_START_DELIVERY || cmd==SFILE_START_STREAM || cmd==SFILE_START_HTTPS || cmd==SFILE_START_HTTP || cmd==SFILE_DEVICE_INFO) && !file_paired && status==SFILE_OK)file_pair_arm=3;
  }
  if(cmd==SFILE_DEVICE_INFO) {
+#ifdef TEST_INIT_RECOVERY
+  ++device_queries;device_tid=sfile_u32(tx+4);status=device_status;
+#endif
   if(sfile_u32(tx+SFILE_HEADER)!=0)++invariant_error;
   file_reply[SFILE_HEADER+SFILE_ACK_BYTES]=1;
   sfile_put32(file_reply+SFILE_HEADER+SFILE_ACK_BYTES+1,1795449600u);
@@ -117,13 +150,17 @@ static void file_peer(const uint8_t *tx, uint8_t *slot) {
   ack_len+=SFILE_DEVICE_INFO_BYTES;
  }
  if(cmd==SFILE_GROUP_END) {
-  unsigned int count=sfile_group_count(file_blocks,file_first);
+  unsigned int count=peer_group_count();
+  ++http_group_ends;
   if(index!=file_first)++invariant_error;
   for(i=0;i<count;++i)if(!sfile_bit(file_seen,i))status=SFILE_MISSING;
-  if(status==SFILE_MISSING)memcpy(file_reply+SFILE_HEADER+2,file_seen,SFILE_BITMAP);
+  if(status==SFILE_MISSING) {
+   if(http_group_actual==SFILE_HTTP_GROUP_MAX && http_group_mode!=4)ack_len=2+SFILE_HTTP_GROUP_BITMAP;
+   memcpy(file_reply+SFILE_HEADER+2,file_seen,ack_len-2);
+  }
   else if (file_delivery_mode) {
    status=SFILE_BUSY;file_delivery_busy=6;
-  } else {file_first+=count;memset(file_seen,0,SFILE_BITMAP);}
+  } else {file_first+=count;memset(file_seen,0,sizeof(file_seen));}
  }
  if(cmd==SFILE_HTTP_META) {
   if(index!=http_meta)++invariant_error;
@@ -162,6 +199,9 @@ static void file_peer(const uint8_t *tx, uint8_t *slot) {
  memcpy(slot,file_reply,512);
 }
 static int spi_acts_spi2_circular_open(const struct device *d,const struct spi_config *c) {
+#ifdef TEST_INIT_RECOVERY
+ if(session_active || locks!=1)++invariant_error;
+#endif
  (void)d;opened_hz=c->frequency;++opens;if(open_error)return -EIO;session_active=1;return 0;
 }
 static int spi_acts_spi2_circular_close(const struct device *d) {
@@ -171,6 +211,27 @@ extern uint8_t pair_tx_heap[512];
 uint32_t expect_staged_pair, observed_staged_pair;
 static int spi_acts_spi2_circular_transfer(const struct device *d,const uint8_t *tx,uint8_t *rx) {
  unsigned int slot=transfers&1u;(void)d;
+#ifdef TEST_INIT_RECOVERY
+ if(tx[2]==SFILE_LINK_BOOT || (boot_phase && boot_phase<3)) {
+  if(!session_active || token || !sfile_valid(tx,SFILE_MASTER))++invariant_error;
+  if(!boot_phase) {
+   boot_tid=sfile_u32(tx+4);boot_challenge=sfile_u32(tx+8);boot_request=swap_u16(tx+12);
+   if(swap_u16(tx+14)!=4 || sfile_u32(tx+16)!=SFILE_BOOT_COOKIE)++invariant_error;
+  } else if(tx[2]!=SFILE_QUERY || sfile_u32(tx+4)!=boot_tid || sfile_u32(tx+8)!=boot_challenge ||
+            swap_u16(tx+12)!=boot_request)++invariant_error;
+  memset(rx,0,512);
+  if(boot_phase==2) {
+   rx[16]=SFILE_LINK_BOOT;sfile_put32(rx+16+SFILE_ACK_BYTES,SFILE_BOOT_COOKIE);
+   sfile_frame(rx,SFILE_SLAVE,SFILE_ACK,boot_tid,boot_challenge,boot_request,SFILE_ACK_BYTES+4);
+   memcpy(circular_reply[0],rx,512);memcpy(circular_reply[1],rx,512);
+   if(boot_failed)rx[510]^=1;
+   file_paired=true;
+  } else {
+   sfile_put32(rx+16,SFILE_BOOT_COOKIE);sfile_frame(rx,SFILE_SLAVE,SFILE_LINK_BOOT,0,0,0,4);
+  }
+  ++boot_phase;++boot_frames;++transfers;now_us+=1024;token=1;return 0;
+ }
+#endif
 #ifdef SPI_LINK_BATCH_PROBE
  if(batch_mode) {
   if(!session_active || token || !sfile_valid(tx,SFILE_MASTER) || tx[2]!=SFILE_DATA ||
@@ -411,6 +472,22 @@ static void acts_clock_peripheral_enable(unsigned int id) {(void)id;rng_clock|=1
 static void acts_clock_peripheral_disable(unsigned int id) {(void)id;rng_clock&=~(1u<<CLOCK_ID_SE);}
 static void acts_reset_peripheral(unsigned int id) {(void)id;++rng_resets;}
 #include "spi_link_file_host.h"
+#ifdef TEST_INIT_RECOVERY
+#define P4_LOCAL_UPLOAD 1
+#define EACCES 13
+#include "spi_link_p4.h"
+static struct p4_spi_context recovery_context;
+int probe_first_device(void) {
+ char imei[16];uint32_t utc;
+ recovery_context.shell=&shell;file_mode=1;
+ return p4_spi_first_device(&recovery_context,imei,&utc);
+}
+int probe_later_device(void) {
+ char imei[16];uint32_t utc;
+ recovery_context.shell=&shell;file_mode=1;
+ return p4_spi_device(&recovery_context,imei,&utc);
+}
+#endif
 #ifdef SPI_LINK_BATCH_PROBE
 #include "spi_link_batch_probe.h"
 int probe_batch(void) {batch_mode=1;return shell_spi2batch(&shell,1,NULL);}
@@ -479,6 +556,11 @@ int probe_response(void) {
  uint8_t spec[540];unsigned int i;int ret;
  struct sfile_http_files http={.spec_data=spec,.spec_size=540,.receive=response_callback};
  struct sfile_sender x={.http=&http,.size=1,.bad_block=UINT32_MAX,.delivery_command=SFILE_START_HTTP,.read_block=sfile_read_generated};
+ if(http_group_mode) {
+  http.group_blocks=SFILE_HTTP_GROUP_MAX;
+  x.size=96001;
+  if(http_group_mode==1 || http_group_mode==4)x.bad_block=199;
+ }
 #ifdef P4_SPI_DIAG
  http.diag=&response_diag;
 #endif
@@ -779,6 +861,27 @@ class HostTests(unittest.TestCase):
         m.set('http_expected_size', len(spec)); m.set('http_ram_spec', 1)
         m.uc.mem_write(m.sym['http_expected_spec'], spec)
 
+    def test_http_group200_expanded_bitmap_short_tail_and_fallback(self):
+        body = bytes((block ^ (index * 29)) & 255 for block in range(200) for index in range(480)) + bytes([200])
+        for mode, groups, starts, repaired in ((1, 3, 1, 1), (2, 3, 1, 0), (3, 3, 2, 0)):
+            with self.subTest(mode=mode):
+                m = Model()
+                m.set('http_group_mode', mode)
+                m.set('file_http_status', 200)
+                m.set('file_expected_crc', zlib.crc32(body))
+                self.assertEqual(m.call('probe_response'), 0)
+                self.assertEqual(m.get('file_first'), 201)
+                self.assertEqual(m.get('http_group_ends'), groups)
+                self.assertEqual(m.get('http_group_starts'), starts)
+                self.assertEqual(m.get('file_repaired'), repaired)
+                self.assertEqual(m.get('invariant_error'), 0)
+
+    def test_http_group200_rejects_truncated_missing_bitmap(self):
+        m = Model()
+        m.set('http_group_mode', 4)
+        self.assertNotEqual(m.call('probe_response'), 0)
+        self.assertEqual(m.get('file_repaired'), 0)
+
     def test_staged_put_seed_failure_frees_both_buffers_and_requires_restage(self):
         m = Model()
         prefix = b'PUT\nhttps://example.test/p?x='
@@ -994,6 +1097,15 @@ class HostTests(unittest.TestCase):
                 self.assertEqual(m.get('clock_register'), 0xa5000000 | code)
                 self.assertEqual(m.get('clock_writes'), 1)
 
+    def test_quiet_file10_clock_uses_the_same_hosc_divider(self):
+        m = Model()
+        for hz, code in ((12800000, 15), (4000000, 7)):
+            m.set('test_clock_request', hz)
+            self.assertEqual(m.call('probe_quiet_clock'), 0)
+            self.assertEqual(m.get('clock_register') & 0x30f, code)
+        self.assertEqual(m.get('clock_writes'), 2)
+        self.assertEqual(m.get('clock_reports'), 0)
+
     def test_generated_data_ends_at_full_group_without_fs(self):
         self.check_file(100)
     def test_generated_data_repairs_first_block_of_second_group(self):
@@ -1070,6 +1182,78 @@ class HostTests(unittest.TestCase):
     def test_max_count_and_minimum_clock_are_accepted(self):
         m=self.m;m.arg('arg_count',10000);m.arg('arg_hz',100000);m.set('fail_wait_at',1)
         self.assertEqual(m.call(),-110);self.assertEqual(m.get('opens'),1)
+
+class InitRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        if not a.init_recovery:
+            self.skipTest('requires --init-recovery')
+        self.m = Model()
+        self.m.set('boot_beacons', 1)
+        self.assertEqual(self.m.call('probe_first_device'), 0)
+
+    def check_cleanup(self):
+        for name in ('locks', 'session_active', 'probe_allocated', 'request_allocated', 'invariant_error'):
+            self.assertEqual(self.m.get(name), 0, name)
+        self.assertEqual(self.m.get('opens'), self.m.get('closes'))
+
+    def test_first_device_retries_once_with_new_tid_and_fresh_budget(self):
+        m = self.m
+        self.assertEqual(m.get('retry_count'), 0)
+        for n in (1, 2):
+            m.set('boot_beacons', 1)
+            self.assertEqual(m.call('probe_first_device'), 0)
+            self.assertEqual(m.get('device_queries'), n+1)
+            self.assertEqual(m.get('retry_count'), n)
+            self.assertEqual(m.get('retry_old_tid')+1, m.get('retry_new_tid'))
+            self.assertEqual(m.get('retry_new_tid'), m.get('device_tid'))
+            self.assertEqual(m.get('retry_result'), 0)
+            self.check_cleanup()
+
+    def test_retry_failure_returns_and_plain_next_upload_has_no_stale_reason(self):
+        m = self.m
+        m.set('boot_beacons', 2)
+        self.assertEqual(m.call('probe_first_device'), -1002)
+        self.assertEqual(m.get('boot_frames'), 9)
+        self.assertEqual(m.get('device_queries'), 1)
+        self.assertEqual(m.get('retry_count'), 1)
+        self.assertEqual(m.get('retry_old_tid')+1, m.get('retry_new_tid'))
+        self.assertEqual(m.get('retry_result'), 2**32-1002)
+        self.check_cleanup()
+        self.assertEqual(m.call('probe_first_device'), 0)
+        self.assertEqual(m.get('device_queries'), 2)
+        self.assertEqual(m.get('retry_count'), 1)
+        self.check_cleanup()
+
+    def test_later_device_query_does_not_retry(self):
+        self.m.set('boot_beacons', 1)
+        self.assertEqual(self.m.call('probe_later_device'), -1002)
+        self.assertEqual(self.m.get('device_queries'), 1)
+        self.assertEqual(self.m.get('retry_count'), 0)
+        self.check_cleanup()
+
+    def test_retry_reports_device_rejection_and_does_not_retry_again(self):
+        m = self.m
+        m.set('boot_beacons', 1)
+        m.set('device_status', 4)
+        self.assertEqual(m.call('probe_first_device'), -1002)
+        self.assertEqual(m.get('device_queries'), 2)
+        self.assertEqual(m.get('retry_count'), 1)
+        self.assertEqual(m.get('retry_result'), 2**32-1002)
+        self.check_cleanup()
+
+    def test_other_errors_do_not_retry(self):
+        for var, value, beacon in [('open_error', 1, 0), ('device_status', 4, 0),
+                                   ('boot_failed', 1, 1), ('close_error', 1, 1),
+                                   ('ready_end_error', 1, 1)]:
+            with self.subTest(var=var):
+                self.setUp()
+                self.m.set('boot_beacons', beacon)
+                self.m.set(var, value)
+                self.assertEqual(self.m.call('probe_first_device'), -1002)
+                self.assertEqual(self.m.get('retry_count'), 0)
+                self.assertLessEqual(self.m.get('device_queries'), 2)
+                self.assertEqual(self.m.get('locks'), 0)
+
 
 class BatchTests(unittest.TestCase):
     def test_fixed_payload_crc_template_covers_index_changes(self):
@@ -1235,7 +1419,7 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(m.get('transfers'), bad_reply)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,required=True);p.add_argument('--p4-diag',action='store_true');p.add_argument('--rx-audit',action='store_true');p.add_argument('--batch', '--batch8', dest='batch', action='store_true');p.add_argument('tests', nargs='*');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,required=True);p.add_argument('--p4-diag',action='store_true');p.add_argument('--rx-audit',action='store_true');p.add_argument('--batch', '--batch8', dest='batch', action='store_true');p.add_argument('--init-recovery',action='store_true');p.add_argument('tests', nargs='*');a=p.parse_args()
     out=a.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     (out/'fs').mkdir(exist_ok=True)
     (out/'drivers/se').mkdir(parents=True,exist_ok=True)
@@ -1308,20 +1492,21 @@ static inline int fs_close(struct fs_file_t *f) {(void)f;++fs_calls;return 0;}
 #define CONFIG_HOSC_CLK_MHZ 32
 #define CMU_SPI2CLK 7u
 #define ERANGE 34
-uint32_t clock_register, clock_writes;
+uint32_t clock_register, clock_writes, clock_reports;
 static uint32_t clock_read(uint32_t reg) {(void)reg;return clock_register;}
 static void clock_write(uint32_t value,uint32_t reg) {(void)reg;clock_register=value;++clock_writes;}
 #define sys_read32 clock_read
 #define sys_write32 clock_write
-#define printk(...) ((void)0)
+#define printk(...) (++clock_reports)
 ''' + clock_source[clock_start:clock_end] + r'''
 #undef sys_read32
 #undef sys_write32
 #undef printk
-int probe_https_clock(void) {return acts_clk_set_rate_spi2(SFILE_HTTPS_HZ);}
-int probe_1mhz_clock(void) {return acts_clk_set_rate_spi2(1000000u);}
+int probe_https_clock(void) {return acts_clk_set_rate_spi2(SFILE_HTTPS_HZ, true);}
+int probe_1mhz_clock(void) {return acts_clk_set_rate_spi2(1000000u, true);}
 uint32_t test_clock_request;
-int probe_requested_clock(void) {return acts_clk_set_rate_spi2(test_clock_request);}
+int probe_requested_clock(void) {return acts_clk_set_rate_spi2(test_clock_request, true);}
+int probe_quiet_clock(void) {return clk_set_spi2_rate_quiet(test_clock_request);}
 '''
     h=h.replace('static void shell_print(', '''uint32_t logged_http_bytes, logged_group_busy, logged_group_wait;
 uint32_t logged_batch_auto[7];
@@ -1389,10 +1574,22 @@ static void shell_print(''', 1)
     if a.p4_diag:h='#define P4_SPI_DIAG 1\n'+h
     if a.rx_audit:h='#define SPI_LINK_RX_AUDIT 1\n'+h
     if a.batch:h='#define SPI_LINK_BATCH_PROBE 1\n'+h
+    if a.init_recovery:
+        h='#define TEST_INIT_RECOVERY 1\n#define SPI_LINK_BOOT_SYNC 1\n'+h
+        h=h.replace('static int swap_ready_end(int ret){if(ret)s_ready_faulted=true;return ret;}',
+                    'extern uint32_t ready_end_error; static int swap_ready_end(int ret){'
+                    'if(ret || ready_end_error)s_ready_faulted=true;return ret ? ret : ready_end_error ? -EIO : 0;}')
+        h=h.replace('if(prefix(fmt,"SPI10 RESULT"))', '''if(prefix(fmt,"P4 DEVICE RETRY")) {
+        extern uint32_t retry_count,retry_old_tid,retry_new_tid,retry_result;
+        ++retry_count;retry_old_tid=va_arg(a,unsigned int);retry_new_tid=va_arg(a,unsigned int);retry_result=va_arg(a,int);
+    } else if(prefix(fmt,"SPI10 RESULT"))''',1)
     source=out/'circular_command.c';source.write_text(h,encoding='utf-8');old.ELF=out/'circular_command.elf'
     compiler=Path('D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/app_tools/cross_tools/gcc-arm-none-eabi/bin/arm-none-eabi-gcc.exe')
+    recovery_link = ['-ffunction-sections', '-fdata-sections', '-Wl,--gc-sections',
+                     '-Wl,--undefined=probe_first_device,--undefined=probe_later_device'] if a.init_recovery else []
     subprocess.run([str(compiler),'-mcpu=cortex-m4','-mthumb','-O0','-Wall','-Wextra','-Werror',
         '-fno-builtin','-nostdlib','-Wl,-e,probe_circle','-Wl,-Ttext=0x100000','-Wl,-Tdata=0x20000800',
         '-Wl,--section-start=.bss=0x20002000','-I',str(MAIN),'-I',str(out),
-        '-Wno-unused-function',str(source),'-lgcc','-o',str(old.ELF)],check=True)
+        '-I',str(ROOT/'TAG_ZS3085E_241230/thirdparty/crypto/tinycrypt/lib/include'),
+        '-Wno-unused-function',*recovery_link,str(source),'-lgcc','-o',str(old.ELF)],check=True)
     unittest.main(argv=[sys.argv[0], *a.tests],verbosity=2)

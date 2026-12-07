@@ -14,6 +14,16 @@
 #include <sys/printk.h>
 #include <drivers/se/se.h>
 
+/* 离线对照构建让直接使用 TRNG 的旧入口也参与 SE 互斥，避免与 SHA 同时改写共享外设。 */
+#if P4_SHA_OFFLINE
+#ifdef CONFIG_SE
+#define TRNG_SESSION_LOCK se_lock
+#else
+extern struct k_mutex p4_sha_se_lock;
+#define TRNG_SESSION_LOCK p4_sha_se_lock
+#endif
+#endif
+
 static void se_init(void)
 {
 	/* SE CLK = HOSC/1 */
@@ -60,6 +70,10 @@ static int se_deinit(void)
  */
 int se_trng_init(void)
 {
+#if P4_SHA_OFFLINE
+	/* 现有调用在同一线程执行 init、process 和 deinit，锁跨这三个入口持有。 */
+	k_mutex_lock(&TRNG_SESSION_LOCK, K_FOREVER);
+#endif
 	se_init();
 	sys_write32((1 << 3), TRNG_CTRL);
 	return 0;
@@ -71,7 +85,14 @@ int se_trng_init(void)
 int se_trng_deinit(void)
 {
 	sys_write32(sys_read32(TRNG_CTRL) & ~(1 << 3), TRNG_CTRL);
+#if P4_SHA_OFFLINE
+	/* 先完成 SE 清理，再无条件归还本线程持有的锁。清理错误仍通知调用方。 */
+	int ret = se_deinit();
+	k_mutex_unlock(&TRNG_SESSION_LOCK);
+	return ret;
+#else
 	return se_deinit();
+#endif
 }
 
 /**

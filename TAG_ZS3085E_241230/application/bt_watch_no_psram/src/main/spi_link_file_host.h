@@ -6,6 +6,9 @@
 #include <fs/fs.h>                     /* Zephyr 文件句柄及定位、读写和关闭接口。 */
 #include "spi_link_file_protocol.h"    /* 两端一致的文件帧布局、控制码与校验函数。 */
 #include "spi_link_entropy.h"          /* 为 HTTPS 启动控制帧取得硬件随机种子。 */
+#if P4_FILE10_PUT
+#include "spi_link_p4_file10_wire.h"
+#endif
 #ifdef SPI_LINK_FILE_BATCH
 #include "spi_link_file_batch_crc.h"
 #endif
@@ -14,6 +17,13 @@
 #define SFILE_DEFAULT_HZ 4000000u       /* 普通文件和 RAM 测试使用的 SPI2 请求频率，单位 Hz。 */
 /* 蜂窝/TLS 交付命令使用 4 MHz，避免沿用发生过从机 RX FIFO 溢出的 8 MHz 设置。SPI2 的 32 MHz HOSC 使用 /8 得到 4 MHz，最大 /14 分频无法得到 1 MHz。 */
 #define SFILE_HTTPS_HZ 4000000u
+
+#ifndef P4_FILE10_DATA_HZ
+#define P4_FILE10_DATA_HZ SFILE_HTTPS_HZ
+#endif
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ && (!P4_FILE10_PUT || P4_FILE10_DATA_HZ != 12800000u)
+#error Unsupported P4 FILE10 DATA frequency
+#endif
 
 extern struct k_heap sys_mem_pool;    /* 应用共享堆的外部声明，控制参数和调试快照使用即时分配。 */
 
@@ -54,6 +64,7 @@ static void sfile_diag_regs(uint32_t regs[7])
 
 struct sfile_http_files {
     uint8_t radio_test;               /* 专用射频诊断构建使用：1 表示 init 前，2 表示 PUT 期间。 */
+    uint8_t group_blocks;              /* 请求的组大小，由 START ACK 更新为实得组大小。 */
     struct fs_file_t spec, result;    /* 文件型命令已打开的规格输入和响应输出句柄。 */
     const uint8_t *spec_data;         /* 指向内存中的请求规格；为空时从已打开的规格文件读取。 */
 
@@ -103,7 +114,25 @@ struct sfile_rx_audit {
     uint8_t rx[SWAP_BLOCK_SIZE];
 };
 
+/* 主机内部返回原因：新启动同步后，未发出的设备查询已完成本地回收。 */
+#define SFILE_DEVICE_QUERY_RESTART (-1100)
+
 struct sfile_sender {
+#if P4_FILE10_PUT
+    bool put_file10;
+
+    /* 仅诊断构建选择注入类型。fired 锁存本轮已经注入，避免 ACK 重查或补发重复破坏。 */
+    enum p4_file10_test file10_test;
+    bool file10_test_fired;
+    uint8_t (*file10_frames)[SWAP_BLOCK_SIZE]; /* PUT 正文期间借用尚未写入的响应区。 */
+    /* 累计按 READY 成功发出并经末槽确认的十帧批次数。 */
+    unsigned int file10_credits;
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+    /* 本次 DATA 请求频率，单位 Hz，零时采用当前构建默认值。 */
+    uint32_t file10_hz;
+    uint32_t file10_read_us, file10_prep_us, file10_ready_us, file10_dma_us;
+#endif
+#endif
     struct sfile_rx_audit *rx_audit;
     uint8_t *pair_tx;                 /* RAM 压测的次帧暂存，随命令分配。 */
 #ifdef SPI_LINK_FILE_BATCH
@@ -115,6 +144,7 @@ struct sfile_sender {
 
     struct sfile_http_files *http;    /* 通用 HTTP 请求规格和响应输出；其他模式可空。 */
     uint8_t *device_info;             /* 设备查询模式的定长输出区，为空时按文件正文传输。 */
+    bool retry_unsent_device;         /* 首次 init 的设备查询允许返回一次启动恢复原因。 */
     const struct shell *shell;        /* 输出本次诊断信息所用的 Shell。 */
     const char *url;                  /* 旧 HTTPS 命令直接传给从机的目标 URL。 */
     const struct device *dev;         /* 当前绑定的 SPI2 主机设备实例。 */
@@ -557,9 +587,16 @@ static bool sfile_ack_matches(const struct sfile_sender *x, uint8_t command, uin
     /* 匹配业务身份并限制扩展载荷形状，最后检查回显命令与整帧校验。 最后验证 ACK 回显的命令及帧头、
      * 长度与 CRC。
      */
+    /* 常规 ACK 沿用固定长度。仅 200 块组选用较长的缺块位图，且限于 GROUP_END 的 MISSING 回执。 */
+    unsigned int base_len = SFILE_ACK_BYTES;
+    if(x->http && x->http->group_blocks == SFILE_HTTP_GROUP_MAX &&
+       command == SFILE_GROUP_END && s_swap_rx[SFILE_HEADER + 1] == SFILE_MISSING)
+    {
+        base_len = 2u + SFILE_HTTP_GROUP_BITMAP;
+    }
     return s_swap_rx[2] == SFILE_ACK && sfile_u32(s_swap_rx + 4) == x->tid &&
            sfile_u32(s_swap_rx + 8) == index && swap_u16(s_swap_rx + 12) == request &&
-           (len == SFILE_ACK_BYTES || http_result || http_page || info) && s_swap_rx[SFILE_HEADER] == command &&
+           (len == base_len || http_result || http_page || info) && s_swap_rx[SFILE_HEADER] == command &&
            sfile_valid(s_swap_rx, SFILE_SLAVE);
 }
 
@@ -729,6 +766,21 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
         {
             /* ACK 载荷前两个字节为回显命令和结果，从第二字节取状态。 */
             ret = s_swap_rx[SFILE_HEADER + 1];
+            
+            #if P4_FILE10_PUT
+            if(x->file10_test == P4_FILE10_DROP_ACK && !x->file10_test_fired &&
+               command == SFILE_GROUP_END && ret == SFILE_OK)
+            {
+                /* 只丢弃一个已校验的成功 ACK。接下来向同一请求号发 QUERY。 */
+                x->file10_test_fired = true;
+                verifying = true;
+                shell_print(x->shell, "P4B1 ACK_DROP tid=%u first=%u req=%u", x->tid, index, request);
+                continue;
+            }
+            if(x->file10_test == P4_FILE10_DROP_ACK && x->file10_test_fired &&
+               command == SFILE_GROUP_END && !index && ret == SFILE_OK)
+                shell_print(x->shell, "P4B1 ACK_QUERY_OK tid=%u first=%u req=%u", x->tid, index, request);
+            #endif
 
             /* 对 FINISH 或交付组的 BUSY 继续查询，其他状态直接处理。 */
             if(ret != SFILE_BUSY || (command != SFILE_FINISH && !delivery_group))
@@ -1387,6 +1439,163 @@ static int sfile_send_staged_pair(struct sfile_sender *x, uint32_t index)
     return sfile_exchange(x);
 }
 
+#if P4_FILE10_PUT
+/* ARM 和 COMMIT 各走一对。只有 COMMIT 对内收到匹配 ARM 应答，
+ * 且随后的 READY 电平到了，才使用十块授权。切换歧义按链路错误处理。 */
+/**
+ * @brief                 以双帧 ARM 和 COMMIT 切换一组 DATA 的接收节拍。
+ * @param   x             [输入输出] 持有当前会话、请求号和收发缓冲。
+ * @param   first         [输入] 组首 DATA 块编号。
+ * @param   armed_cookie  [输出] 从机已确认的切换标记。
+ * @retval                0 表示 ARM 确认匹配。-EINVAL 表示请求编号或配对状态无效，-EBADMSG 表示应答或同步异常，其他传输错误直接返回。
+ */
+static int sfile10_put_arm(struct sfile_sender *x, uint32_t first, uint32_t *armed_cookie)
+{
+    const uint16_t request = ++x->request;
+    if(!request || !x->paired || x->half_pair)
+        return -EINVAL;
+    const uint32_t cookie = x->file10_test == P4_FILE10_STALL && !x->file10_test_fired && !first ?
+                            P4_FILE10_STALL_COOKIE : SFILE10_COOKIE;
+    for(unsigned int phase = P4_FILE10_ARM; phase <= P4_FILE10_COMMIT; ++phase)
+    {
+        for(unsigned int slot = 0; slot < 2; ++slot)
+        {
+            sfile_put32(s_swap_tx + SFILE_HEADER, cookie);
+            sfile_frame(s_swap_tx, SFILE_MASTER, phase, x->tid, first, request, 4u);
+            int ret = sfile_exchange(x);
+            if(ret)
+                return ret;
+        }
+        if(x->resync_needed)
+            return -EBADMSG;
+    }
+    if(!p4_file10_control_valid(s_swap_rx, SFILE_SLAVE, P4_FILE10_ARM,
+                                x->tid, first, request, cookie))
+        return -EBADMSG;
+    if(cookie == P4_FILE10_STALL_COOKIE)
+        x->file10_test_fired = true;
+    *armed_cookie = cookie;
+    return 0;
+}
+
+/**
+ * @brief           按每个 READY 授权连续发出十个 DATA 帧。
+ * @param   x       [输入输出] 会话、预备帧缓冲和统计。
+ * @param   first   [输入] 本组第一个 DATA 块号。
+ * @param   count   [输入] 送入本函数的满批块数。
+ * @param   cookie  [输入] ARM 阶段确认的切换标记。
+ * @retval          0 表示完整批次均发出且末槽对端标记有效。其他值由取源、授权、SPI 或 ACK 校验返回。
+ * @note            阶段 1 准备每帧与信封 → 2 等 READY 并连续收发 → 3 验证对端仍在本次批量模式。仅处理整十块。
+ */
+static int sfile10_put_credits(struct sfile_sender *x, uint32_t first, unsigned int count, uint32_t cookie)
+{
+    /* 只切换完整十块。短尾、补传和 GROUP_END 都用原 PAIR。 */
+    for(unsigned int i = 0; i < count; i += SFILE10_SLOTS)
+    {
+        const uint32_t sequence = first + i + 1u;
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        struct sfile_data_timing timing = {0};
+        uint32_t started = k_cycle_get_32();
+#endif
+        /* 阶段 1｜预先读源、封帧并写入批次序号与槽号。源错误时尚未消费本批 READY。 */
+        for(unsigned int slot = 0; slot < SFILE10_SLOTS; ++slot)
+        {
+            uint8_t *frame = x->file10_frames[slot];
+            const uint32_t index = first + i + slot;
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+            int ret = sfile_prepare_data_measured(x, frame, index, false, &timing);
+#else
+            int ret = sfile_prepare_data(x, frame, index, false);
+#endif
+            if(ret)
+                return ret;
+            sfile10_stamp(frame, sequence, SFILE10_SLOTS, slot);
+            if(x->file10_test == P4_FILE10_BAD_DATA && !x->file10_test_fired && index == 17u)
+            {
+                frame[SFILE_CRC_OFFSET] ^= 1u;
+                x->file10_test_fired = true;
+                shell_print(x->shell, "P4B1 DATA_CRC tid=%u block=%u", x->tid, index);
+            }
+        }
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        uint32_t now = k_cycle_get_32();
+        x->file10_read_us += (uint32_t)timing.source_us;
+        x->file10_prep_us += k_cyc_to_us_floor32(now - started) - (uint32_t)timing.source_us;
+        started = now;
+#endif
+        /* 等待从机授权再发送。授权失败时交给会话收尾处理。 */
+        int ret = sfile_wait_ready(x);
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        now = k_cycle_get_32();
+        x->file10_ready_us += k_cyc_to_us_floor32(now - started);
+#endif
+        if(ret)
+            return ret;
+        swap_ready_consume();
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        started = k_cycle_get_32();
+#endif
+        for(unsigned int slot = 0; slot < SFILE10_SLOTS; ++slot)
+        {
+            ret = spi_acts_spi2_circular_transfer(x->dev, x->file10_frames[slot], s_swap_rx);
+            if(ret)
+                return ret;
+            ++x->transfers;
+        }
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        x->file10_dma_us += k_cyc_to_us_floor32(k_cycle_get_32() - started);
+#endif
+        /* 每批最后一个 TX 槽仍是本组 ARM 应答。遇到重启或错位便停止，
+         * 后续 READY 即使有边沿也不能当作此组的授权。 */
+        /* 阶段 3｜核对末槽回传的 ARM 标记。标记不匹配可能表示两端节拍分离，不能计为成功授权。 */
+        if(!p4_file10_control_valid(s_swap_rx, SFILE_SLAVE, P4_FILE10_ARM,
+                                    x->tid, first, x->request, cookie))
+            return -EBADMSG;
+        ++x->file10_credits;
+    }
+    return 0;
+}
+
+/**
+ * @brief          完成组内 FILE10 DATA 传输，必要时仅在 DATA 段升频。
+ * @param   x      [输入输出] 当前已打开的 SPI2 会话。
+ * @param   first  [输入] 本组起始块号。
+ * @param   count  [输入] 可按十帧分批发送的块数。
+ * @retval         0 表示 ARM、DATA 及必要的控制频率恢复全部成功，优先返回该组的首个错误。
+ */
+static int sfile10_put_groups_data(struct sfile_sender *x, uint32_t first, unsigned int count)
+{
+    uint32_t cookie;
+    int ret = sfile10_put_arm(x, first, &cookie);
+    if(ret)
+        return ret;
+
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+    const uint32_t data_hz = x->file10_hz ? x->file10_hz : P4_FILE10_DATA_HZ;
+    if(data_hz == SFILE_HTTPS_HZ)
+        return sfile10_put_credits(x, first, count, cookie);
+#else
+    const uint32_t data_hz = P4_FILE10_DATA_HZ;
+#endif
+    /* ARM 和 COMMIT 已成对完成。只在完整十帧 DATA 期间切换时钟。 */
+    ret = spi_acts_spi2_circular_set_rate(x->dev, data_hz);
+    if(ret)
+    {
+        shell_error(x->shell, "P4 FILE10 clock data=%u ret=%d", data_hz, ret);
+        return ret;
+    }
+    ret = sfile10_put_credits(x, first, count, cookie);
+    const int restore = spi_acts_spi2_circular_set_rate(x->dev, SFILE_HTTPS_HZ);
+    if(restore)
+        shell_error(x->shell, "P4 FILE10 clock restore=%u ret=%d", SFILE_HTTPS_HZ, restore);
+    return ret ? ret : restore;
+#else
+    return sfile10_put_credits(x, first, count, cookie);
+#endif
+}
+#endif
+
 /**
  * @brief     以最多 100 个块为一组发送正文，按接收位图补缺。
  * @param  x  [输入输出]当前会话的发送器、计数及链路状态。
@@ -1395,25 +1604,47 @@ static int sfile_send_staged_pair(struct sfile_sender *x, uint32_t index)
  * @note      由 sfile_run_context 在开始命令成功后调用。依据 A：SFILE_DATA_BYTES、SFILE_GROUP_END、sfile_bit。
  * @note      阶段 1 顺序发送一组数据 → 2 按接收位图补缺 → 3 推进已确认组。
  */
-static int sfile_send_body(struct sfile_sender *x)
+/**
+ * @brief      按协商组大小发送文件正文，收到缺块位图时按块回补。
+ * @param   x  [输入输出] 文件传输会话、源和重试状态。
+ * @retval     0 表示全部分组得到确认。其他值由取数、SPI、控制回执或补传步骤返回。
+ * @note       组内满批尝试 FILE10，尾块及组确认仍走配对协议。
+ */
+static int sfile_send_body_groups(struct sfile_sender *x)
 {
 
     /* blocks：对文件字节数向上取整，末块长度另由发送函数限制。 */
     uint32_t blocks = (x->size + SFILE_DATA_BYTES - 1u) / SFILE_DATA_BYTES;
     uint32_t first  = 0;                /* first：第一组从文件的零号块开始。 */
+    unsigned int group = x->http && x->http->group_blocks == SFILE_HTTP_GROUP_MAX ? SFILE_HTTP_GROUP_MAX : SFILE_GROUP;
 
     /* 阶段 1｜顺序发送一组数据。sfile_group_count 将最后一组截到实际块数；组内首次传输调用 sfile_send_data，随后用 sfile_end_pair 填平半对，避免在半对上查询。 */
     while(first < blocks)
     {
         /* 暂存本组 ACK 位图，后续 RX 缓冲会被复用。 */
-        uint8_t bitmap[SFILE_BITMAP];
+        uint8_t bitmap[SFILE_HTTP_GROUP_BITMAP];
 
         /* 末组可能小于通常的一百块。 */
-        unsigned int count = sfile_group_count(blocks, first);
+        unsigned int count = blocks - first < group ? blocks - first : group;
         unsigned int i, round;          /* 区分组内块号 i 和已经进行的位图修复轮数。 */
         int ret;
 
-        for(i = 0; i < count; ++i)
+        i = 0;
+#if P4_FILE10_PUT
+        /* 先发送可组成满十帧的部分。若切批失败，由会话清理处理，不能直接按双槽继续发剩余字节。 */
+        if(x->put_file10 && count >= SFILE10_SLOTS)
+        {
+            i = count - count % SFILE10_SLOTS;
+            ret = sfile10_put_groups_data(x, first, i);
+            if(ret)
+            {
+                /* 已发出的授权可能仍在十槽模式，禁止以 PAIR 猜测取消。 */
+                x->link_failed = true;
+                return ret;
+            }
+        }
+#endif
+        for(; i < count; ++i)
         {
             /* 首发按文件顺序累计 CRC。只在完整授权边界预备两个 DATA。 */
             if(x->pair_tx && x->paired && !x->half_pair && i + 1u < count)
@@ -1476,8 +1707,8 @@ static int sfile_send_body(struct sfile_sender *x)
                 return -EBADMSG;
             }
 
-            /* 保留本次 ACK 的 13 字节位图。每补一帧都会刷新 s_swap_rx，这份局部副本仍能指出后面缺哪些块。 */
-            memcpy(bitmap, s_swap_rx + SFILE_HEADER + 2, sizeof(bitmap));
+            /* ACK 在下次交换时覆盖，只保存本组实际需要的位图。 */
+            memcpy(bitmap, s_swap_rx + SFILE_HEADER + 2, (count + 7u) / 8u);
             for(i = 0; i < count; ++i)
             {
                 /* i 从本组零位起算，例如 i=17 对应 bitmap[2] 的 bit 1；只补零位对应的全局块 first+i。 */
@@ -1507,6 +1738,43 @@ static int sfile_send_body(struct sfile_sender *x)
         first += count;
     }
     return 0;                           /* 所有物理数据块已分组确认。 */
+}
+
+/**
+ * @brief      发送正文，并在 FILE10 DATA 完成后解除临时帧缓存借用。
+ * @param   x  [输入输出] 文件发送会话。
+ * @retval     0 表示正文与组确认完成，错误向 sfile_run_context() 传播。
+ * @note       支持直接流、普通文件分组和 FILE10。
+ */
+static int sfile_send_body(struct sfile_sender *x)
+{
+#if P4_FILE10_PUT
+    if(x->put_file10)
+    {
+        int ret = sfile_send_body_groups(x);
+        /* FINISH 之后才开始响应分页。无论正文成功与否，交还空响应区。 */
+        x->file10_frames[0][0] = 0;
+        x->file10_frames = NULL;
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        const uint32_t data_hz = x->file10_hz ? x->file10_hz : P4_FILE10_DATA_HZ;
+#else
+        const uint32_t data_hz = P4_FILE10_DATA_HZ;
+#endif
+        shell_print(x->shell, "P4 FILE10 PUT tid=%u hz=%u mode=3 credits=%u invalid=%u ret=%d",
+                    x->tid, data_hz, x->file10_credits, x->invalid_replies, ret);
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ
+        if(!ret && x->file10_credits)
+            shell_print(x->shell, "P4 FILE10 CLOCK tid=%u data_hosc=%u pair_hosc=%u",
+                        x->tid, data_hz, SFILE_HTTPS_HZ);
+#endif
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        shell_print(x->shell, "P4 PACK HOST tid=%u NOR_us=%u prep_us=%u ready_us=%u dma_us=%u",
+                    x->tid, x->file10_read_us, x->file10_prep_us, x->file10_ready_us, x->file10_dma_us);
+#endif
+        return ret;
+    }
+#endif
+    return sfile_send_body_groups(x);
 }
 
 /**
@@ -1670,6 +1938,7 @@ static int sfile_read_http_result(struct sfile_sender *x)
  * @param  pair  [输入]是否要求配对传输。
  * @param  hz    [输入]SPI 请求时钟，单位 Hz。
  * @retval       0 请求完成且收尾通过，负值为参数、模式、存储、远端状态、握手或驱动失败。
+ * @retval       SFILE_DEVICE_QUERY_RESTART 表示旧会话作废，设备查询尚未发送且本次回收完成。
  * @note         P4 一次请求经 START_HTTP、HTTP_META、DATA、GROUP_END、FINISH 传给 503，有响应正文再发 HTTP_READ。FINISH 回执丢失时这笔远端请求结果仍未知。
  * @note         由 sfile_run、p4_spi_request 和 p4_spi_device 同步调用。依据 A：swap_ready_begin_internal、spi_acts_spi2_circular_open、SFILE_GROUP_END、SFILE_FINISH。
  * @note         阶段 1 检查模式并绑定设备 → 2 取得载荷缓冲和唤醒锁 → 3 申请 READY 输入
@@ -1723,6 +1992,11 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
 
     /* previous_session：记录探测前有无已使用的文件会话，用于区分首次启动和从机重启。 */
     bool previous_session = s_swap_file_used;
+    bool restart_device   = false;         /* 记下可重新查询的候选，清理成功后才交给调用方。 */
+#if P4_INIT_TRACE
+    int diag_sync_ret = -32768;
+    bool diag_voided = false;
+#endif
 
     /* 上次驱动停机留下的启动硬故障仍在就拒绝新会话，避免复用状态不明的环。 */
     if(sfile_boot_hard_fault)
@@ -1894,6 +2168,9 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
     if(boot)
     {
         ret = sfile_boot_sync(x);          /* 检出新启动信标时一定先验证线上启动握手。 */
+#if P4_INIT_TRACE
+        diag_sync_ret = ret;
+#endif
 
         /* 启动同步失败时隔离链路并走 close_driver，不进入文件或网络协议。 */
         if(ret < 0)
@@ -1906,9 +2183,18 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
         /* 如果此前已有业务会话或本次为重握手，旧业务身份已失效。 */
         if(previous_session || ret == 1)
         {
-            /* 对端重启会使旧任务身份失效，后续用同一文件 ID 重新 init 对账。 */
+#if P4_INIT_TRACE
+            diag_voided = true;
+#endif
+            /* 启动握手已通过且旧主机会话存在时，首次 init 可重新发出尚未编码的设备查询。
+             * 仍从 close_driver 回收本次驱动、READY 和唤醒锁。其他事务按原错误返回。 */
+            restart_device = boot == 1 && previous_session && x->retry_unsent_device &&
+                             x->device_info && !x->http && x->delivery_command == SFILE_DEVICE_INFO;
             ret = -EIO;                    /* 即使重建了双方同步，旧任务也不能继续标为成功。 */
-            shell_error(sh, "SPI boot session recovered; current task FAIL, retry same file ID");
+            if(!restart_device)
+            {
+                shell_error(sh, "SPI boot session recovered; current task FAIL, retry same file ID");
+            }
             goto close_driver;
         }
     }
@@ -1940,7 +2226,12 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
         if(x->http)
         {
             /* 通用 HTTP 随种子另带规格总长，后续经 META 分块下发。 */
-            sfile_put16(params + SFILE_HTTPS_START_FIXED, x->http->spec_size);
+            uint16_t spec_flags = x->http->spec_size;
+            if(x->http->group_blocks == SFILE_HTTP_GROUP_MAX)
+            {
+                spec_flags |= SFILE_HTTP_GROUP200_FLAG;
+            }
+            sfile_put16(params + SFILE_HTTPS_START_FIXED, spec_flags);
 
             /* 通用 HTTP 的开始载荷比固定部分多一个 16 位元数据长度。 */
             param_len = SFILE_HTTPS_START_FIXED + 2u;
@@ -1987,6 +2278,13 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
             sfile_put32(params + 8, x->fail_at);
             param_len = 12;                /* 流式注入的失败位置同样占用四字节扩展参数。 */
         }
+#if P4_FILE10_PACKED_SHORT
+        if(x->delivery_command == P4_FILE10_START_SHORT)
+        {
+            sfile_put32(params + 8, P4_FILE10_SHORT_COOKIE);
+            param_len = 12;
+        }
+#endif
     }
 
     /* 阶段 6｜交付规格和正文。开始握手成功才能发 HTTP_META、DATA 和组尾。设备查询走专用应答分支；普通传输由 FINISH 携带最终 CRC，HTTP 响应按声明长度分页回读。 */
@@ -1998,6 +2296,42 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
     {
         /* 已同步的配对或普通单块模式直接发送开始控制。 */
         ret = sfile_control(x, start_command, 0, params, param_len);
+    }
+
+    /* 200 块仅为主机请求。只有 START ACK 中被识别的授权值可用于选择后续分组和位图大小。 */
+    if(x->http && x->http->group_blocks == SFILE_HTTP_GROUP_MAX)
+    {
+        if(ret == SFILE_INVALID)
+        {
+            /* 旧从机明确拒绝扩展长度。换事务号以免命中新旧 START 的缓存应答。 */
+            if(++next_id == 0)
+            {
+                ++next_id;
+            }
+            x->tid = next_id;
+            x->http->group_blocks = SFILE_GROUP;
+            sfile_put16(params + SFILE_HTTPS_START_FIXED, x->http->spec_size);
+            shell_print(sh, "SPI HTTP GROUP fallback=legacy");
+            ret = pair && !x->paired ? sfile_pair_begin(x, start_command, params, param_len)
+                                     : sfile_control(x, start_command, 0, params, param_len);
+        }
+        else if(!ret)
+        {
+            uint8_t granted = s_swap_rx[SFILE_HEADER + 2];
+            if(granted == SFILE_GROUP || granted == SFILE_HTTP_GROUP_MAX)
+            {
+                x->http->group_blocks = granted;
+            }
+            else
+            {
+                ret = -EBADMSG;
+            }
+        }
+        if(!ret)
+        {
+            shell_print(sh, "SPI HTTP GROUP tid=%u requested=%u actual=%u", x->tid,
+                        SFILE_HTTP_GROUP_MAX, (unsigned int)x->http->group_blocks);
+        }
     }
 
     /* URL 或 HTTP 的开始帧发送后擦除复用参数区中的种子字节，后续元数据不再需要它。 */
@@ -2196,6 +2530,14 @@ unlock: {
 
     /* 阶段 10｜报告交付证据。区分本地已发送、从机已确认和远端结果未知。诊断计数仅反映本次 tid，遇 FINISH 确认丢失时由上层沿用文件 ID 对账。 */
     elapsed = k_uptime_get_32() - start;
+#if P4_INIT_TRACE && defined(SPI_LINK_BOOT_SYNC)
+    if(x->device_info)
+    {
+        shell_print(sh, "P4INIT B tid=%u beacon=%d prior=%u sync=%d void=%u status=%u ret=%d",
+                    x->tid, boot, (unsigned int)previous_session, diag_sync_ret,
+                    (unsigned int)diag_voided, (unsigned int)wire_status, ret);
+    }
+#endif
 
     /* 使用实际有效文件字节数和持续毫秒计算吞吐。 */
     shell_print(sh,
@@ -2226,8 +2568,9 @@ unlock: {
     /* URL 或通用 HTTP 上传才报告组忙与确认等待，用来观察网络背压。 */
     if(x->url || x->http)
     {
-        shell_print(sh, "SPI HTTP FLOW tid=%u group_busy=%u group_wait_ms=%u group_peak_ms=%u", x->tid,
-                    x->group_busy, x->group_wait_ms, x->group_peak_ms);
+        shell_print(sh, "SPI HTTP FLOW tid=%u group_busy=%u group_wait_ms=%u group_peak_ms=%u groups=%u group_blocks=%u",
+                    x->tid, x->group_busy, x->group_wait_ms, x->group_peak_ms, x->groups,
+                    x->http && x->http->group_blocks == SFILE_HTTP_GROUP_MAX ? SFILE_HTTP_GROUP_MAX : SFILE_GROUP);
     }
 
     if(!name)                              /* 未指定落盘名时输出 RAM 交付的正文与控制等待分项。 */
@@ -2262,6 +2605,13 @@ unlock: {
         }
     }
 
+#ifdef SPI_LINK_BOOT_SYNC
+    /* 驱动或 READY 回收失败时保留原链路错。只有确认资源归还，调用方才能取得新事务号。 */
+    if(restart_device && !end_ret && !x->link_failed && !s_ready_faulted)
+    {
+        return SFILE_DEVICE_QUERY_RESTART;
+    }
+#endif
     return ret;                            /* 返回首个业务、传输或必要清理错误。 */
 }
 

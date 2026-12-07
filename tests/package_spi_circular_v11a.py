@@ -27,15 +27,19 @@ B = A/'TAG_ZS3085E_241230/application/bt_watch_no_psram/outdir/ats3085e_dev_watc
 AP = A/'artifacts/ATS3085E_SPI_CIRCULAR_V11A_20261118.fw'
 DOC = 'docs/SPI_HARDWARE_CIRCULAR_V11_20261118.md'
 RESULT = 'docs/SPI_HARDWARE_CIRCULAR_V11A_RESULT_20261118.md'
+# Keep historical manifest and snapshot keys while reading the relocated ATS documents.
+ATS_DOC_DIR = 'docs/20261119_3f15579_SPI提速'
+ATS_SOURCE_PATHS = {rel: f'{ATS_DOC_DIR}/{Path(rel).name}' for rel in (DOC, RESULT)}
 
 def sha(p):
     return hashlib.sha256(p.read_bytes() if isinstance(p, Path) else p).hexdigest()
 
-def capture(root, baseline, before, allowed, added):
+def capture(root, baseline, before, allowed, added, source_paths=None):
+    source_paths = {} if source_paths is None else source_paths
     out = root/OUT
     changes, hashes, patch = [], {}, []
     for rel in sorted(set(baseline)|set(added)):
-        p = root/rel
+        p = root/source_paths.get(rel, rel)
         raw = p.read_bytes()
         hashes[rel] = sha(raw)
         if rel not in baseline or hashes[rel] != baseline[rel]:
@@ -121,7 +125,7 @@ def main():
                prefix+'application/bt_watch_no_psram/src/main/spi_link_circular.h',
                'tests/test_spi_circular_dma_v11.py','tests/test_spi_circular_host_v11.py',DOC]
     added = ['tests/run_spi_v11a_checks.py','tests/package_spi_circular_v11a.py',RESULT]
-    ah, ac = capture(A,prev['ats_sources'],AO/'before',allowed,added)
+    ah, ac = capture(A,prev['ats_sources'],AO/'before',allowed,added,ATS_SOURCE_PATHS)
     uh, uc = capture(U,prev['uma_sources'],U/PREV/'source',[DOC],[RESULT])
     for rel, h in prev['uma_sources'].items():
         if rel != DOC: assert uh[rel] == h, rel

@@ -31,7 +31,7 @@ LOG_MODULE_REGISTER(shell_uart);    /* 登记该模块的日志源。 */
                 SMP_SHELL_RX_BUF_SIZE, 0, NULL);
 #endif    /* CONFIG_MCUMGR_SMP_SHELL */
 
-/* 建立串口传输实例及软件收发资源。当前板型给 RX 队列分配 64 字节，Shell 可分多次读出一行。 */
+/* 收发环形缓冲容量来自 CONFIG_SHELL_BACKEND_SERIAL_*_RING_BUFFER_SIZE，Shell 可分多次读完一行。 */
 SHELL_UART_DEFINE(shell_transport_uart,
           CONFIG_SHELL_BACKEND_SERIAL_TX_RING_BUFFER_SIZE,
           CONFIG_SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE);

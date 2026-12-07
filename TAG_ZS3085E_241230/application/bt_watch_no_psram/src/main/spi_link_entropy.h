@@ -8,6 +8,10 @@
 #define SFILE_TRNG_TIMEOUT_US 2000u    /* 单次关中断采样等待就绪的上限，单位微秒。 */
 #ifdef CONFIG_SE
 #define SFILE_SE_LOCK se_lock    /* 配有 SE 驱动时与其他 SE 使用者共用一把锁。 */
+#elif P4_SHA_OFFLINE
+/* 离线 SHA 与 TRNG 使用同一把 SE 锁。CONFIG_SE 未提供 se_lock 时由 SHA 模块定义此锁。 */
+extern struct k_mutex p4_sha_se_lock;
+#define SFILE_SE_LOCK p4_sha_se_lock
 #else
     /* 未配置 SE 公用驱动时，使用此固件内部的独立互斥量串行化采样。
      * 未编入 SE 驱动的固件仍需一把静态互斥保护采样现场。 */

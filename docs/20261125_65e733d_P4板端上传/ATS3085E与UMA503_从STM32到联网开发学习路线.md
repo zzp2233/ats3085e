@@ -23,7 +23,7 @@ flowchart LR
 ## 第 1 周｜会进入两套工程
 
 - **学什么**　把 STM32 CubeIDE 里帮你做的事摊开。CMake 或 Makefile 决定编哪些源文件，编译器把各文件变成 .o，链接器生成 ELF，打包工具生成烧录包。认得 include 路径、条件编译、Kconfig、板级配置、链接脚本和 map。板级外设定义和软件功能开关先各追一个。
-- **去哪里看**　3085E 从应用目录的 `CMakeLists.txt`、`prj.conf`、`boards` 进入，工程内 Zephyr 的 VERSION 是 2.7.0，以厂商 SDK 中实际定义为准。503 从 `startup/app_release` 的构建脚本和 `demo/Makefile` 进入，本地资料搜《UMA50X系列 OpenCPU SDK_开发指导V1.0》。已有复盘第 8 节记录板型和打包步骤。 [ATS 应用编译清单](../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/CMakeLists.txt) · [503 Demo 编译清单](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/Makefile) · [本地构建复盘](ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md#build) · [Zephyr 的 Devicetree 和 Kconfig](https://docs.zephyrproject.org/latest/build/dts/dt-vs-kconfig.html)
+- **去哪里看**　3085E 从应用目录的 `CMakeLists.txt`、`prj.conf`、`boards` 进入，工程内 Zephyr 的 VERSION 是 2.7.0，以厂商 SDK 中实际定义为准。503 从 `startup/app_release` 的构建脚本和 `demo/Makefile` 进入，本地资料搜《UMA50X系列 OpenCPU SDK_开发指导V1.0》。已有复盘第 8 节记录板型和打包步骤。 [ATS 应用编译清单](../../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/CMakeLists.txt) · [503 Demo 编译清单](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/Makefile) · [本地构建复盘](../20261123_0684a28_P3网络上传/ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md#build) · [Zephyr 的 Devicetree 和 Kconfig](https://docs.zephyrproject.org/latest/build/dts/dt-vs-kconfig.html)
 - **做到什么程度**　能从 Shell 命令找到 C 入口及源文件为何参与编译。条件允许时，在学习副本中改一条启动日志，构建并通过版本标记确认烧上的是新包。能用 ELF 或 map 查一个函数属于哪个目标文件。CMake 语言和链接脚本先学到能看懂现有配置。
 
 ## 第 2 周｜补 C 内存、回调和 RTOS
@@ -35,8 +35,8 @@ flowchart LR
 ## 第 3 周｜只把数据送到 503 RAM
 
 - **学什么**　SPI 的 CS、SCLK、MOSI、MISO、CPOL／CPHA 和全双工，READY GPIO 的握手作用，DMA 单次与环形描述符的区别。再学二进制帧的头、长度、载荷、帧校验，最后学控制请求、ACK 匹配、位图补块、BUSY 和整份校验。先读单笔收发，再加双槽和环形 DMA。
-- **去哪里看**　从 `spi2ram` 和 `spi2deliver` 的 Shell 入口出发，按 `sfile_exchange → sfile_send_data → sfile_send_body → sfile_control` 找函数，再找 503 `demo_spi.c` 引入的接收实现。《扫盲》的第二篇适合此时对照字节。Git 先看角色对调 `b05dbd4`，再看 `3f15579` 的协议和 `46d8250` 的 BUSY。 [Shell 命令表](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/system_app_shell.c:2001) · [帧协议头](../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_file_protocol.h) · [503 接收入口](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/demo_spi.c:246) · [扫盲](codex://threads/01a205cf-fc86-7383-8418-5e082b2c870f) · [板间调试复盘](ATS3085E与UMA503_SPI提速与实机调试复盘_20261116-19.md)
-- **做到什么程度**　能画出一笔 CS 期间双向时钟和数据，并解释为何一次 MISO 上的内容可能是已经准备好的回执。能从 48,001 B 算出前 100 块占 48,000 B、最后一块 1 B。用配套测试固件和逻辑分析仪观察一笔收发。任选一次缺块或 BUSY，先预测下一帧，再用日志、波形或离线测试验证。 [READY 测试用例](../tests/test_spi_ready_v7.py)
+- **去哪里看**　从 `spi2ram` 和 `spi2deliver` 的 Shell 入口出发，按 `sfile_exchange → sfile_send_data → sfile_send_body → sfile_control` 找函数，再找 503 `demo_spi.c` 引入的接收实现。《扫盲》的第二篇适合此时对照字节。Git 先看角色对调 `b05dbd4`，再看 `3f15579` 的协议和 `46d8250` 的 BUSY。 [Shell 命令表](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/system_app_shell.c:2001) · [帧协议头](../../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_file_protocol.h) · [503 接收入口](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/demo_spi.c:246) · [扫盲](codex://threads/01a205cf-fc86-7383-8418-5e082b2c870f) · [板间调试复盘](../20261119_3f15579_SPI提速/ATS3085E与UMA503_SPI提速与实机调试复盘_20261116-19.md)
+- **做到什么程度**　能画出一笔 CS 期间双向时钟和数据，并解释为何一次 MISO 上的内容可能是已经准备好的回执。能从 48,001 B 算出前 100 块占 48,000 B、最后一块 1 B。用配套测试固件和逻辑分析仪观察一笔收发。任选一次缺块或 BUSY，先预测下一帧，再用日志、波形或离线测试验证。 [READY 测试用例](../../tests/test_spi_ready_v7.py)
 
 ## 第 4 周｜把电脑当成第一台网络设备
 
@@ -47,7 +47,7 @@ flowchart LR
 ## 第 5 周｜503 独立联网，逐层建立证据
 
 - **学什么**　SIM 就绪、蜂窝注册、APN、数据上下文（工程常称 PDP）、设备获得 IP、DNS 解析、TCP 连接。AT 是从外部发命令给模组，OpenCPU 是在模组上运行 C 应用。早期 UART+AT HTTP GET 帮你认识状态回包，现有 SPI 上传要追 503 OpenCPU 中真正执行联网的代码。
-- **去哪里看**　本地《UMA50X系列 TCP、UDP、SSL应用指导V1.2》和《OpenCPU Socket网络通信API》，对照 503 的联网日志与 `https_connect`。前期 UART 障碍从 3085E Git `740c083` 和接入复盘查，蜂窝注册判断看网络复盘第 4 节的第 03 项。 [UART 接入复盘](UMA503-V7_接入ATS3085E_全程BUG复盘.md) · [503 DNS 和 TCP](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/spi_link_https.c:242) · [LTE 注册复盘](ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md)
+- **去哪里看**　本地《UMA50X系列 TCP、UDP、SSL应用指导V1.2》和《OpenCPU Socket网络通信API》，对照 503 的联网日志与 `https_connect`。前期 UART 障碍从 3085E Git `740c083` 和接入复盘查，蜂窝注册判断看网络复盘第 4 节的第 03 项。 [UART 接入复盘](../20261114_d4336d7_SPI接入/UMA503-V7_接入ATS3085E_全程BUG复盘.md) · [503 DNS 和 TCP](/D:/UMA503/UMA503-V7_OPENCPU_OC_2025.03.14_1644/startup/app_release/demo/spi_link_https.c:242) · [LTE 注册复盘](../20261123_0684a28_P3网络上传/ATS3085E与UMA503_OneNET及HTTPS上传调试复盘_20261119-23.md)
 - **做到什么程度**　在自己的开发板和测试环境中，先只验证 503 接入与 socket。整理一张“看到的证据／第一个失败的阶段／下一步看哪里”表，分别写出已注册却没 IP、有 IP 但解析失败、解析成功但连不上三种情况。能解释为什么 PC 上一次请求成功只能证明 PC 那一侧。
 
 ## 第 6 周｜HTTPS 与文件上传
@@ -65,7 +65,7 @@ flowchart LR
 ## 第 8 周｜读懂业务上传，练复盘和小改动
 
 - **学什么**　HTTP POST 的业务 init、签名和临时 PUT 地址、分片偏移和长度、complete、限时重试、幂等和恢复。顺着一个逻辑文件 ID 画清成功、断线、回包丢失时设备端和服务端各自记住了什么。理解 CRC 用于检查传输差错，HMAC 用共享密钥做消息认证，TLS 保护网络会话。
-- **去哪里看**　先看 `tools/lifeiot_direct.py` 的 PC 参考流程，再看 `tests/test_recording_multipart_p4.py` 的恢复场景，最后读当前工作区的 `p4_upload_run` 和 `spi_link_p4.h`。本地当前工作区里 P4 代码正在演进，复盘中已实测的版本按其版本说明对照。 [PC 参考脚本](../tools/lifeiot_direct.py) · [离线分片测试](../tests/test_recording_multipart_p4.py) · [当前 P4 编排](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/p4_upload.c:228) · [P4 与 SPI 适配](../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_p4.h)
+- **去哪里看**　先看 `tools/lifeiot_direct.py` 的 PC 参考流程，再看 `tests/test_recording_multipart_p4.py` 的恢复场景，最后读当前工作区的 `p4_upload_run` 和 `spi_link_p4.h`。本地当前工作区里 P4 代码正在演进，复盘中已实测的版本按其版本说明对照。 [PC 参考脚本](../../tools/lifeiot_direct.py) · [离线分片测试](../../tests/test_recording_multipart_p4.py) · [当前 P4 编排](/D:/ats3085e/TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/p4_upload.c:228) · [P4 与 SPI 适配](../../TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/spi_link_p4.h)
 - **做到什么程度**　能讲清“服务端已经收到 PUT，设备在读响应时断线”该查什么。沿着两个板子的日志找出最后一条成功证据，提出一个可复现的验证。最后在学习副本里独立加一条阶段日志，评估它的运行上下文、打印频率及对时序的影响，然后用原有测试或配套实机证据排查回归。
 
 ## 工具和资料怎么用

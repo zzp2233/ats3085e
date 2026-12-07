@@ -782,6 +782,10 @@ static int shell_spi2swapblock2(const struct shell *sh, size_t argc, char *argv[
 #include "spi_link_batch_probe.h"
 #endif
 #include "spi_link_p4.h"    /* 诊断资源构建从这里接入板端录音上传状态机。 */
+/* 仅离线 SHA 诊断构建引入验源和熵源命令。实际入口按下方 Shell 表注册。 */
+#if P4_SHA_OFFLINE
+#include "p4_sha_shell.h"
+#endif
 #endif
 
 /**
@@ -2969,6 +2973,16 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
 
         /* 仅验证资源固件注册板端 P4 入口，重试相同 ID 可对账。 */
         SHELL_CMD(p4upload, NULL, "Upload embedded M4A [14-digit test localFileId]; reuse ID on retry", shell_p4upload),
+#endif
+#ifdef P4_LOCAL_UPLOAD
+#if P4_SHA_OFFLINE
+        SHELL_CMD(p4sha, NULL, "Offline NOR/SHA <file> <manifest> <sw|hw|no-channel|timeout|contend|kat>", shell_p4sha),
+#endif
+        /* 从 NOR 读取录音和清单后走正式 P4 上传。不同构建可另注册短样本和离线校验。 */
+        SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path> [--group200]", shell_p4uploadfile),
+#if P4_FILE10_PACKED_SHORT
+        SHELL_CMD(p4packed, NULL, "P4 FILE10 offline: <4|12.8> <first|tail|groups> [crc]", shell_p4packed),
+#endif
 #endif
 
         /* 以规格文件指定 HTTP 方法和头，将响应写入新文件。 */

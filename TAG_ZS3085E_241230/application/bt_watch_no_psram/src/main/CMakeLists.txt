@@ -17,6 +17,35 @@ target_sources(app PRIVATE system_fcc_entry.c)
 # Shell 命令表归入 system_app_shell.c.obj；其中的 CONFIG_SHELL、板级 CONFIG_SPI_2 和 CONFIG_FILE_SYSTEM 再决定是否登记 spi2ram。
 target_sources(app PRIVATE system_app_shell.c)
 
+# File-backed P4 uploads can be built independently of the embedded test recording.
+if(P4_LOCAL_UPLOAD OR P4_BUNDLE_DIR)
+  target_sources(app PRIVATE p4_json.c p4_upload.c)
+endif()
+if(P4_LOCAL_UPLOAD)
+  target_compile_definitions(app PRIVATE P4_LOCAL_UPLOAD=1)
+  if(P4_INIT_TRACE)
+    target_compile_definitions(app PRIVATE P4_INIT_TRACE=1)
+  endif()
+  option(P4_LOCAL_FAULT_TEST "Enable recovery test modes in p4uploadfile" OFF)
+  if(P4_LOCAL_FAULT_TEST)
+    target_compile_definitions(app PRIVATE P4_LOCAL_FAULT_TEST=1)
+  endif()
+  if(P4_DEVICE_KEY_FILE)
+    file(SIZE "${P4_DEVICE_KEY_FILE}" p4_key_size)
+    if(p4_key_size LESS 1 OR p4_key_size GREATER 128)
+      message(FATAL_ERROR "P4_DEVICE_KEY_FILE must contain 1 to 128 raw key bytes")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${P4_DEVICE_KEY_FILE}")
+    file(READ "${P4_DEVICE_KEY_FILE}" p4_key_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," p4_key_bytes "${p4_key_hex}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/p4_local_key.h"
+      "static const uint8_t p4_local_key[] = {${p4_key_bytes}};\n")
+    target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(app PRIVATE P4_LOCAL_DEVICE_KEY=1)
+  endif()
+  target_compile_options(app PRIVATE -fstack-usage)
+endif()
+
 # 显式指定 P4_BUNDLE_DIR 才启用本地验证，样本和密钥由仓库外的目录提供。
 # 普通构建不嵌入这些录音、凭据或专用上传命令。
 if(P4_BUNDLE_DIR)
@@ -53,7 +82,7 @@ if(P4_BUNDLE_DIR)
   endif()
   # 加入外部样本的头文件和源文件，并编译本项目的 JSON 处理及上传状态机。
   target_include_directories(app PRIVATE "${P4_BUNDLE_DIR}")
-  target_sources(app PRIVATE p4_json.c p4_upload.c "${P4_BUNDLE_DIR}/p4_fixture.c")
+  target_sources(app PRIVATE "${P4_BUNDLE_DIR}/p4_fixture.c")
 endif()
 # UI 的低电量、欢迎和关机界面在启用 UI 管理器时编译；随机输入测试有自己的开关。
 target_sources_ifdef(CONFIG_UI_MANAGER app PRIVATE system_lpower_msgbox_view.c)

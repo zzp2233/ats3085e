@@ -11,7 +11,7 @@ FP_PATH = r"C:\Windows\Fonts\msyh.ttc"
 FP = FontProperties(fname=FP_PATH)
 FPB = FontProperties(fname=FP_PATH, weight="bold")
 
-OUT_DIR = r"D:\ats3085e\docs\assets\arch_20261130"
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "arch_20261130")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 C_MCU = "#e9f1fb"; C_MCU_IN = "#d3e3f8"; C_PERI = "#f4f5f7"; C_MOD = "#fdf1e4"

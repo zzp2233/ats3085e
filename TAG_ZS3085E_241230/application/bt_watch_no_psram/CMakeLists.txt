@@ -6,6 +6,18 @@
 
 cmake_minimum_required(VERSION 3.13.1)
 
+option(P4_LOCAL_UPLOAD "Enable P4 upload from a local recording and manifest" OFF)
+set(p4_local_board "${BOARD}")
+if(NOT p4_local_board)
+  set(p4_local_board "${CACHED_BOARD}")
+endif()
+if(NOT p4_local_board)
+  set(p4_local_board "$ENV{BOARD}")
+endif()
+if(P4_LOCAL_UPLOAD AND p4_local_board MATCHES "^ats3085e_dev_watch_ext_nor(_i8)?$")
+  list(INSERT OVERLAY_CONFIG 0 "${CMAKE_CURRENT_LIST_DIR}/p4_local_ext_nor.conf")
+endif()
+
 # 沿 ZEPHYR_BASE 查找当前 SDK 的构建规则，Zephyr 在配置阶段提供 app 目标。
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bt_watch_no_psram)

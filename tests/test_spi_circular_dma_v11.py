@@ -58,6 +58,13 @@ int dma_get_status(const struct device *d,uint32_t ch,struct dma_status *s) {
 }
 '''.replace('spi2_dummy_pending','sys_read32(reg(ch,0x1c))')
 EXTRA=r'''
+uint32_t circular_rate, circular_rate_writes, force_rate_readback;
+int clk_set_spi2_rate_quiet(uint32_t hz) {
+ circular_rate=hz; ++circular_rate_writes; return 0;
+}
+uint32_t clk_get_rate(int clock_id) {
+ (void)clock_id; return force_rate_readback ? force_rate_readback : circular_rate;
+}
 #include "spi_acts_spi2_circular.h"
 static struct spi_config circular_config;
 int probe_open(void) {
@@ -66,6 +73,7 @@ int probe_open(void) {
  return spi_acts_spi2_circular_open(&dev,&circular_config);
 }
 int probe_transfer(void) { return spi_acts_spi2_circular_transfer(&dev,input,output); }
+int probe_set_rate(void) { return spi_acts_spi2_circular_set_rate(&dev,input_hz); }
 int probe_close(void) { return spi_acts_spi2_circular_close(&dev); }
 int probe_active(void) { return spi2_circ.active; }
 int probe_blocks(void) { return spi2_circ.blocks; }
@@ -138,6 +146,26 @@ class Model(old.Model):
 
 class RingTests(unittest.TestCase):
     def setUp(self):self.m=Model()
+    def test_clock_change_keeps_rx_ring_and_requires_exact_readback(self):
+        m = self.m
+        self.assertEqual(m.call('probe_set_rate'), -1)
+        self.assertEqual(m.call('probe_open'), 0)
+        self.assertEqual(m.call('probe_transfer'), 0)
+        m.set('input_hz', 12800000)
+        m.uc.mem_write(SPI + 4, old.struct.pack('<I', 0x51))
+        self.assertEqual(m.call('probe_set_rate'), -16)
+        self.assertEqual(m.get('circular_rate_writes'), 0)
+        m.uc.mem_write(SPI + 4, old.struct.pack('<I', 0x50))
+        self.assertEqual(m.call('probe_set_rate'), 0)
+        self.assertEqual(m.get('circular_rate'), 12800000)
+        self.assertEqual(m.call('probe_transfer'), 0)
+        self.assertEqual(m.call('probe_blocks'), 2)
+        self.assertEqual(m.read(m.sym['start_counts']), 1)
+        m.set('input_hz', 4000000)
+        m.set('force_rate_readback', 12800000)
+        self.assertEqual(m.call('probe_set_rate'), -34)
+        self.assertEqual(m.call('probe_close'), 0)
+
     def check_delayed_rx_drain(self,address):
         m=self.m;m.set('cycle_step',32);self.assertEqual(m.call('probe_open'),0)
         m.drain_trigger=address
@@ -383,7 +411,7 @@ if __name__=='__main__':
     model_flags=['-fno-if-conversion','-fno-if-conversion2'] if a.opt=='Os' else []
     subprocess.run([str(compiler),'-mcpu=cortex-m4','-mthumb','-'+a.opt,'-Wall','-Wextra','-Werror',
         '-fno-builtin','-ffunction-sections','-fdata-sections','-nostdlib','-Wl,--gc-sections']+model_flags+
-        ['-Wl,--undefined='+n for n in ('probe_reset','probe_open','probe_transfer','probe_close','probe_blocks','probe_timeout_errno','probe_snapshot')]+
+        ['-Wl,--undefined='+n for n in ('probe_reset','probe_open','probe_transfer','probe_set_rate','probe_close','probe_blocks','probe_timeout_errno','probe_snapshot')]+
         ['-Wl,-e,probe_reset','-Wl,-Ttext=0x100000','-Wl,-Tdata=0x2ff70000','-Wl,--section-start=.bss=0x2ff71000',
         '-I',str(driver),'-I',str(out),str(source),'-o',str(old.ELF)],check=True)
     unittest.main(argv=[sys.argv[0]],verbosity=2)

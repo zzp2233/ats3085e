@@ -55,6 +55,9 @@ struct p4_io {
     /* 签名前填入 15 位 IMEI 加结尾零，并返回 UTC 整秒；0 成功。 */
     int (*device)(void *context, char imei[16], uint32_t *utc);
 
+    /* 可选的首次 init 设备查询。只在本次上传首次准备签名时调用一次，返回约定同 device。 */
+    int (*first_device)(void *context, char imei[16], uint32_t *utc);
+
     /* 调用平台随机源，成功时恰好填写 size 字节并返回 0。 */
     int (*random)(void *context, uint8_t *out, unsigned int size);
 
@@ -82,10 +85,17 @@ struct p4_io {
     /* 由平台让当前线程休眠指定毫秒数后继续对账。 */
     void (*sleep_ms)(void *context, uint32_t milliseconds);
     uint32_t (*now_ms)(void *context);    /* 单调运行毫秒数，按 32 位无符号整数回绕。 */
+
+    /* 可选。init 对账通过后报告服务端进度，返回负值可结束本次上传。 */
+    int (*init_progress)(void *context, uint32_t uploaded, uint32_t contiguous, uint32_t total,
+                         unsigned int pending_parts, bool done);
 };
 struct p4_work {
-    /* 存放业务响应、要下发的 HTTP 规格及待签名的 JSON 正文。 */
-    char response[P4_RESPONSE_MAX + 1], spec[P4_SPEC_MAX + 1], body[768];
+    /* 业务响应和签名正文内置，请求规格由调用方提供独占缓冲。 */
+    char response[P4_RESPONSE_MAX + 1], body[768];
+
+    /* 由调用方提供独立的请求规格缓冲，可写 P4_SPEC_MAX + 1 字节。其生命周期覆盖 p4_upload_run()。 */
+    char *spec;
 
     /* 会话及上传号跨循环核对，IMEI 用于确认重试期间设备身份一致。 */
     char session[192], upload[192], imei[16];
@@ -114,6 +124,7 @@ struct p4_work {
 /**
  * @brief            核对不可变录音，按服务端进度执行 init、分片 PUT 和 complete。
  * @param  w         [输入输出]本次录音上传独占的工作区，不可为空。
+ * @param  spec      [输出暂存]至少 P4_SPEC_MAX + 1 字节，不可与工作区重叠。
  * @param  record    [输入]整个调用期间可重复按偏移读取的录音描述。
  * @param  key       [输入]至少 key_size 字节的设备签名密钥。
  * @param  key_size  [输入]密钥长度，单位字节。
@@ -122,6 +133,6 @@ struct p4_work {
  * @note             板间组 ACK 表示本组处理结果，HTTP 2xx 表示该 HTTP 请求被接受。这里用同一 localFileId 的 init 对账；业务确认完成且复核源摘要后才返回成功。
  * @note             源文件在整个调用期间保持可回读；服务端确认完成后再校验源摘要，调用者继续持有录音。
  */
-int p4_upload_run(struct p4_work *w, const struct p4_record *record,
+int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4_record *record,
                   const uint8_t *key, size_t key_size, const struct p4_io *io);
 #endif

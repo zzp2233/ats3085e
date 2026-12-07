@@ -3,6 +3,29 @@
 #include "p4_upload.h"
 #include <stdio.h>
 #include <string.h>
+#if P4_SOURCE_TIMING
+#include <zephyr.h>
+
+/**
+ * @brief     测量连续读取硬件周期计数器的开销，供解释验源分段计时。
+ * @param     无
+ * @retval    无
+ * @note      仅 P4_SOURCE_TIMING 构建使用。输出为周期数。
+ */
+static void source_clock_control(void)
+{
+    enum { SAMPLES = 256 };
+    uint32_t pair_cycles = 0;
+    const uint32_t wall_start = k_cycle_get_32();
+    for(unsigned int i = 0; i < SAMPLES; ++i)
+    {
+        const uint32_t start = k_cycle_get_32();
+        pair_cycles += k_cycle_get_32() - start;
+    }
+    const uint32_t wall = k_cycle_get_32() - wall_start;
+    printk("P4VERIFY CLOCK pairs=%u wall=%u bracket=%u\n", SAMPLES, wall, pair_cycles);
+}
+#endif
 
 /**
  * @brief        把二进制摘要或随机值编码为小写十六进制串。
@@ -26,6 +49,18 @@ static void tohex(const uint8_t *data, size_t n, char *out)
     }
     out[n * 2] = 0;                               /* 两倍长度之后写零供后续字符串接口使用。 */
 }
+
+/* 按构建目标选在线诊断、精简发布或离线对照实现。共用上传状态机和同一验源返回约定。 */
+#if P4_SHA_LIVE
+#include "p4_sha_live_trace.h"
+#include "p4_sha_verify.h"
+#include "p4_sha_live_verify.h"
+#elif P4_SHA_RELEASE
+#include "p4_sha_verify.h"
+#include "p4_sha_release.h"
+#elif P4_SHA_OFFLINE
+#include "p4_sha_verify.h"
+#endif
 
 /**
  * @brief       取出对象内唯一且非空的 ASCII 字符串字段。
@@ -91,13 +126,14 @@ static int safe_text(const char *s)
  * @param  key_size  [输入]密钥长度，单位字节。
  * @param  io        [输入]平台设备、随机数、传输、事件及定时回调表。
  * @param  path      [输入]服务端 init 或 complete 的请求路径。
+ * @param  first     [输入]仅首次 init 允许选用带启动恢复的设备查询入口。
  * @retval           0 成功，设备失败返回网络或链路错误，其余构造或密码运算失败返回 -1。
  * @note             六个签名字段按顺序用 LF 分隔，不在最后追加 LF。工作区保存摘要和 HMAC 状态。
  * @note             阶段 1 取得设备身份与时间 → 2 摘要实际正文 → 3 签署六段原文 → 4 导出并清理规格。
  * @note             签名阶段单独调用，让其局部数组在进入更深的 SPI 驱动和日志调用前退栈。
  */
 static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8_t *key, size_t key_size,
-                                                  const struct p4_io *io, const char *path)
+                                                  const struct p4_io *io, const char *path, bool first)
 {
 
     /* parts：六个指针依次引用方法、路径、IMEI、时间戳、nonce 和正文摘要。 */
@@ -109,7 +145,8 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
     w->received = w->http = 0;       /* 设备查询失败时不要留用前一次请求的状态。 */
 
     /* 阶段 1｜取得设备身份与时间。通过 io->device 读取 IMEI 和 UTC，再取得随机 nonce。身份变更、时间未就绪或随机源失败时不生成请求。 */
-    ret = io->device(io->context, w->sign.imei, &w->utc);
+    /* 首次 init 可选用带有限恢复的 DEVICE 查询。后续重试及 complete 沿用普通查询回调。 */
+    ret = (first && io->first_device ? io->first_device : io->device)(io->context, w->sign.imei, &w->utc);
 
     /* 取设备信息失败时保留网络错误，其余转换为链路错，避免签未知设备。 */
     if(ret)
@@ -208,7 +245,7 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
     tohex(w->sign.digest, 32, w->sign.signature);
 
     /* 阶段 4｜导出并清理规格。按 HTTP_META 所需格式写入方法、URL 和请求头，擦除散列及签名暂存；格式化截断作为错误返回。 */
-    n = snprintf(w->spec, sizeof(w->spec),
+    n = snprintf(w->spec, P4_SPEC_MAX + 1u,
                  "POST\n%s%s\nContent-Type: application/json\r\n"
                  "X-Device-Imei: %s\r\nX-Device-Timestamp: %s\r\n"
                  "X-Device-Nonce: %s\r\nX-Device-Signature: %s\r\n",
@@ -221,7 +258,7 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
     memset(&w->sign, 0, sizeof(w->sign));
 
     /* 请求规格格式化失败或被工作区截断时返回错误，不发送 POST。 */
-    if(n <= 0 || (size_t)n >= sizeof(w->spec))
+    if(n <= 0 || (size_t)n > P4_SPEC_MAX)
     {
         return -1;
     }
@@ -249,16 +286,17 @@ static bool network_expired(const struct p4_work *w, const struct p4_io *io)
  * @param  key_size  [输入]密钥长度，单位字节。
  * @param  io        [输入]平台设备、随机数、传输、事件及定时回调表。
  * @param  path      [输入]要签名的服务端路径。
+ * @param  first     [输入]本次签名是否属于此次上传的首次 init。
  * @retval           成功返回 0，构造与 I/O 错误透传，超出预算返回 P4_ERR_LIMIT。
  */
 static int signed_post(struct p4_work *w, const uint8_t *key, size_t key_size, const struct p4_io *io,
-                       const char *path)
+                       const char *path, bool first)
 {
     /* prepare_post 填好 w->spec。io->request 同步发送 w->body 中的 JSON，回填本次 HTTP 状态和响
      * 应字节数；调用前先检查网络窗口和请求次数。签名之前先获得新设备时间及 nonce，重试不会复用旧
      * 签名。 ret 接收 prepare_post 的签名准备结果，只有成功才调用传输回调。
      */
-    int ret = prepare_post(w, key, key_size, io, path);
+    int ret = prepare_post(w, key, key_size, io, path, first);
     if(ret)                          /* 若签名准备失败，原样返回，不占用一次 HTTP 传输。 */
     {
         return ret;
@@ -532,7 +570,7 @@ static __attribute__((noinline)) int put_spec(struct p4_work *w, struct p4_json 
     memcpy(w->spec, "PUT\n", 4);    /* 元数据以方法行开始，URL 将紧随换行写入。 */
 
     /* URL 直接解到方法行之后，保留服务端签发的内容。 */
-    n = p4_json_string(value, w->spec + 4, sizeof(w->spec) - 4);
+    n = p4_json_string(value, w->spec + 4, P4_SPEC_MAX + 1u - 4u);
 
     /* 预签地址须足够长且有 https:// 前缀，否则不下发 PUT。 */
     if(n < 10 || strncmp(w->spec + 4, "https://", 8))
@@ -552,7 +590,7 @@ static __attribute__((noinline)) int put_spec(struct p4_work *w, struct p4_json 
     }                               /* 排除空格、控制字节及非 ASCII，防止规格中插入额外行。 */
 
     /* 规格缓冲剩余空间不足以追加分隔符时退出，防止构造半截请求。 */
-    if(used + 2 >= sizeof(w->spec))
+    if(used + 2u > P4_SPEC_MAX)
     {
         return -1;
     }
@@ -580,19 +618,21 @@ static __attribute__((noinline)) int put_spec(struct p4_work *w, struct p4_json 
         return -1;
     }
 
+    /* 长度包含末尾空字符。URL 已写入 spec，剩余区域仅交给请求头，不再覆盖服务端响应缓冲。 */
+    size_t available = P4_SPEC_MAX + 1u - used;
     if(found)                       /* 找到附加头对象才序列化，缺省时保留基础请求规格。 */
     {
         /* 找到头字段时逐个检查后下发，不存在则使用二进制默认类型。 */
-        n = p4_json_headers(value, w->spec + used, sizeof(w->spec) - used);
+        n = p4_json_headers(value, w->spec + used, available);
     }
     else
     {
         /* 无服务器附加头时提供二进制正文类型。 */
-        n = snprintf(w->spec + used, sizeof(w->spec) - used, "Content-Type: application/octet-stream\r\n");
+        n = snprintf(w->spec + used, available, "Content-Type: application/octet-stream\r\n");
     }
 
     /* 校验转换或格式化返回值，避免把部分头传给从机。 */
-    return n < 0 || (size_t)n >= sizeof(w->spec) - used ? -1 : 0;
+    return n < 0 || (size_t)n >= available ? -1 : 0;
 }
 
 /**
@@ -603,14 +643,28 @@ static __attribute__((noinline)) int put_spec(struct p4_work *w, struct p4_json 
  * @note      复用请求体缓冲作读块，调用后须重建待发的 JSON。
  * @note      阶段 1 建立 → 2 分段读取并累计摘要 → 3 比对源内容与声明摘要。
  */
-static int verify_source(struct p4_work *w, const struct p4_record *r)
+/* 普通构建用 TinyCrypt 从偏移零读取整份录音。诊断构建另选上方硬件或软件实现。 */
+#if !P4_SHA_LIVE && !P4_SHA_RELEASE
+static int verify_source(struct p4_work *w, const struct p4_record *r, const char *stage)
 {
-    uint32_t offset;                           /* offset：以源文件绝对字节偏移推进 SHA-256 读取。 */
+    uint32_t offset = 0;                       /* 只在整块读取和散列成功后推进。 */
+    int ret = P4_ERR_SOURCE;
+#if P4_SOURCE_TIMING
+    uint32_t read_cycles = 0, sha_cycles = 0, reads = 0, updates = 0;
+    const char *failure = "sha_init";
+    const uint32_t wall_start = k_cycle_get_32();
+    uint32_t start = k_cycle_get_32();
+    bool ok = tc_sha256_init(&w->crypto.sha);
+    sha_cycles = k_cycle_get_32() - start;
+    if(!ok)
+#else
+    (void)stage;
 
     /* 阶段 1｜建立。SHA256 上下文 -SHA-256 状态无法初始化时不能证明录音内容，按源失败退出。 */
     if(!tc_sha256_init(&w->crypto.sha))
+#endif
     {
-        return P4_ERR_SOURCE;
+        goto report;
     }
 
     /* 阶段 2｜分段读取并累计摘要。按照可重复定位的源接口从零读至文件末尾，整个遍历只复用一块固定长度缓存。 */
@@ -625,27 +679,73 @@ static int verify_source(struct p4_work *w, const struct p4_record *r)
         }
 
         /* 源回调读失败或散列更新失败均使摘要失去意义，停止校验源文件。 */
+#if P4_SOURCE_TIMING
+        ++reads;
+        start = k_cycle_get_32();
+        int read_ret = r->read(r->source, offset, (uint8_t *)w->body, length);
+        const uint32_t after_read = k_cycle_get_32();
+        read_cycles += after_read - start;
+        if(read_ret)
+        {
+            failure = "read";
+            goto report;
+        }
+        ++updates;
+        start = k_cycle_get_32();
+        ok = tc_sha256_update(&w->crypto.sha, (const uint8_t *)w->body, length);
+        sha_cycles += k_cycle_get_32() - start;
+        if(!ok)
+        {
+            failure = "sha_update";
+            goto report;
+        }
+#else
         if(r->read(r->source, offset, (uint8_t *)w->body, length) ||
            !tc_sha256_update(&w->crypto.sha, (const uint8_t *)w->body, length))
         {
-            return P4_ERR_SOURCE;
+            goto report;
         }
+#endif
 
         offset += length;                      /* 完整读出并参与哈希后再推进。 */
     }
 
     /* 阶段 3｜比对源内容与声明摘要。摘要收尾失败时不能比较录音哈希，返回源错误。 */
+#if P4_SOURCE_TIMING
+    start = k_cycle_get_32();
+    ok = tc_sha256_final(w->sign.digest, &w->crypto.sha);
+    sha_cycles += k_cycle_get_32() - start;
+    failure = "sha_final";
+    if(!ok)
+#else
     if(!tc_sha256_final(w->sign.digest, &w->crypto.sha))
+#endif
     {
-        return P4_ERR_SOURCE;
+        goto report;
     }
 
     /* 将摘要转为与元数据形式一致的小写十六进制。 */
     tohex(w->sign.digest, sizeof(w->sign.digest), w->sign.hash);
 
     /* 全文件哈希必须与录音描述中的预期值一致。 */
-    return strcmp(w->sign.hash, r->sha256) ? P4_ERR_SOURCE : 0;
+    ret = strcmp(w->sign.hash, r->sha256) ? P4_ERR_SOURCE : 0;
+#if P4_SOURCE_TIMING
+    failure = ret ? "digest" : "none";
+#endif
+report:
+#if P4_SOURCE_TIMING
+    {
+        const uint32_t wall = k_cycle_get_32() - wall_start;
+        printk("P4VERIFY id=%s stage=%s rc=%d at=%s bytes=%u block=%u reads=%u updates=%u "
+               "hz=%u wall=%u nor=%u sha=%u other=%u\n",
+               r->local_id, stage, ret, failure, (unsigned int)offset, (unsigned int)sizeof(w->body),
+               reads, updates, (unsigned int)sys_clock_hw_cycles_per_sec(), wall, read_cycles,
+               sha_cycles, wall - read_cycles - sha_cycles);
+    }
+#endif
+    return ret;
 }
+#endif
 
 /**
  * @brief        将适配层错误和 HTTP 状态映射到业务重试策略。
@@ -689,6 +789,7 @@ static int request_error(int ret, unsigned int http, bool put)
 /**
  * @brief            核对不可变录音，按服务端进度执行 init、分片 PUT 和 complete。
  * @param  w         [输入输出]本次录音上传独占的工作区，不可为空。
+ * @param  spec      [输出暂存]本次调用独占的请求规格缓冲，至少 P4_SPEC_MAX + 1 字节。
  * @param  r         [输入]整个调用期间可重复按偏移读取的录音描述。
  * @param  key       [输入]至少 key_size 字节的设备签名密钥。
  * @param  key_size  [输入]密钥长度，单位字节。
@@ -699,8 +800,8 @@ static int request_error(int ret, unsigned int http, bool put)
  * @note             阶段 1 核验源与平台接口 → 2 查询服务端会话 → 3 对比实际进度 → 4 上传一个缺失分片
  *                   → 5 提交完整录音 → 6 按错误类别退避 → 7 核实最终源摘要 → 8 上报失败阶段。
  */
-int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *key, size_t key_size,
-                  const struct p4_io *io)
+int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4_record *r,
+                  const uint8_t *key, size_t key_size, const struct p4_io *io)
 {
 
     /* res 引用 init 或 complete 的结果对象，pending 引用其中的待传分片数组。 */
@@ -708,6 +809,7 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
 
     /* done 表示云端完成，await_progress 表示前次 PUT 需要用 init 核验进展。 */
     bool done, await_progress = false;
+    bool first_init            = true;   /* 仅本次上传的首次 init 可选用启动恢复入口。 */
 
     /* uploaded、contiguous 保存本次累计与连续进度；high、high_contiguous 保存两者的历史最高值，
      * 用于识别回退。
@@ -721,13 +823,14 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
     const char *stage    = "SOURCE";    /* stage：在发任何请求前，失败事件归于源验证阶段。 */
 
     /* 阶段 1｜核验源与平台接口。先检查回调和不可变身份，再由 verify_source 校验全文件摘要，任何源错误都在发起 init 前上报。 */
-    if(!w || !io || !io->device || !io->random || !io->request || !io->event || !io->sleep_ms || !io->now_ms)
+    if(!w || !spec || !io || !io->device || !io->random || !io->request || !io->event || !io->sleep_ms || !io->now_ms)
     {
         return P4_ERR_LOCAL;            /* 核心回调不全时连事件上报也不一定可用。 */
     }
 
     /* 开始一个新业务任务，清除上一任务缓存的身份及重试计数。 */
     memset(w, 0, sizeof(*w));
+    w->spec = spec;
 
     /* 源需非空且可重读，长度在有符号文件定位范围内；同时检查签名密钥、字符串与分片提示。 */
     if(!r || !r->read || !r->size || r->size > 0x7fffffffu || !key || !key_size || !safe_text(r->local_id) ||
@@ -740,7 +843,10 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
     /* 选定该录音的分片提示并校验完整源文件，成功后才进入网络阶段。 */
     w->part_size = r->part_size ? r->part_size : P4_PART_SIZE;
 
-    if((ret = verify_source(w, r)))     /* 首次读源或摘要校验失败时直接进 fail，不调用 init。 */
+#if P4_SOURCE_TIMING && !P4_SHA_LIVE && !P4_SHA_RELEASE
+    source_clock_control();
+#endif
+    if((ret = verify_source(w, r, stage)))     /* 首次读源或摘要校验失败时直接进 fail，不调用 init。 */
     {
         goto fail;                      /* 发起任何网络请求之前先校验源全文。 */
     }
@@ -772,8 +878,10 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
             goto fail;
         }
 
-        /* 使用新的设备时间、随机数及签名查询服务端进度。 */
-        ret = signed_post(w, key, key_size, io, P4_INIT_PATH);
+        /* 进入签名前消费首次标记。后续对账沿用常规查询，即使本次签名准备失败也不恢复标记。 */
+        const bool first = first_init;
+        first_init       = false;
+        ret              = signed_post(w, key, key_size, io, P4_INIT_PATH, first);
 
         /* 签名 POST 的鉴权处理和预签名 PUT 不同。 */
         ret = request_error(ret, w->http, false);
@@ -814,6 +922,18 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
         if(count < 0 || (done && count))
         {
             goto fail;                  /* 声称已完成的服务器不应再列出待传片。 */
+        }
+
+        /* 进度回调在本轮 init 数据通过检查后执行。回调拒绝时转统一失败收尾，避免继续送 PUT。 */
+        if(io->init_progress)
+        {
+            int progress_ret = io->init_progress(io->context, uploaded, contiguous, r->size, count, done);
+            if(progress_ret)
+            {
+                stage = "INIT_PROGRESS";
+                ret = progress_ret;
+                goto fail;
+            }
         }
 
         /* 服务器已确认完成时直接作最终验源，避免重复 PUT 或 complete。 */
@@ -921,7 +1041,7 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
         }
 
         /* complete 前再次核对录音来源和摘要，源发生变化时禁止最终提交。 */
-        if((ret = verify_source(w, r)))
+        if((ret = verify_source(w, r, stage)))
         {
             goto fail;                  /* 再次计算全文摘要，防止校验后源内容发生变化。 */
         }
@@ -940,7 +1060,7 @@ int p4_upload_run(struct p4_work *w, const struct p4_record *r, const uint8_t *k
         stage = "COMPLETE";             /* 使提交失败和之前的本地校验失败可区分。 */
 
         /* complete 同样取新时间及 nonce，并对提交正文签名。 */
-        ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH);
+        ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH, false);
 
         /* complete 的 401/403 按设备鉴权失败分类。 */
         ret = request_error(ret, w->http, false);
@@ -1063,7 +1183,7 @@ success:
     stage = "SOURCE_FINAL";
 
     /* 即使曾在此前查到已完成，此处仍需证实本地源可回读且摘要一致。 */
-    if((ret = verify_source(w, r)))
+    if((ret = verify_source(w, r, stage)))
     {
         goto fail;
     }
