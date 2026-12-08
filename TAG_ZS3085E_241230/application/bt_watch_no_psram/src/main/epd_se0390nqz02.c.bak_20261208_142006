@@ -1,0 +1,1004 @@
+/* SE0390NQZ02 墨水屏诊断驱动，UC8279D，原厂方向 2，四线 GPIO 模拟 SPI。
+ * 仅写出命令和图像数据，BUSY# 是独立输入，不使用硬件 SPI2、FIFO 或 DMA。 */
+#include <errno.h>
+#include <string.h>
+#include <kernel.h>
+#include <board.h>
+#include <drivers/gpio.h>
+#include <fs/fs.h>    /* NOR 页由 Zephyr FS 的读、定位及关闭接口管理。 */
+#include <sys_wakelock.h>
+#include "epd_se0390nqz02.h"
+
+/* 几何依据 A：《SE0390NQZ02 墨水屏移植方案》及图库打包约定。有效像素 540×800，控制器每帧写 600×800 bit。 */
+#define ACTIVE_COLUMNS  540                  /* 实屏有效 Source 列数。 */
+#define RAM_COLUMNS     600                  /* RAM 写入的物理列数。 */
+#define GATE_PIXELS     800                  /* 一列内的像素数。 */
+#define COLUMN_BYTES    (GATE_PIXELS / 8)    /* 1 bpp，一列 100 字节。 */
+#define BLOCK_COLUMNS   4                    /* 软件每批暂存的列数。 */
+#define PAGE_BYTES      (ACTIVE_COLUMNS * COLUMN_BYTES)    /* 文件无页头，每页 54,000 B。 */
+#define DU_LIMIT        10                                  /* 连续十次成功 DU 后下一页用 GC。 */
+
+/* 超时单位为毫秒，取自 Kconfig 的 BUSY_READY_MS/ASSERT_MS；初始 5000/200 是诊断预算，不是面板手册的固定刷新时长。 */
+#define READY_MS   CONFIG_EPD_SE0390NQZ02_BUSY_READY_MS
+#define ASSERT_MS  CONFIG_EPD_SE0390NQZ02_BUSY_ASSERT_MS
+
+/* CMake 根据已经按控制器列序打包的 .bin 生成 include，数组为只读源。固件用前 540 列，余 60 列现场填白。 */
+static const uint8_t epd_moon[] = {
+#include "epd_moon.inc"
+};
+static const uint8_t epd_cat[] = {
+#include "epd_cat.inc"
+};
+static const uint8_t epd_train[] = {
+#include "epd_train.inc"
+};
+
+/* 编译期核对每张图恰好 54,000 B，避免填列时读出不完整或越界点阵。 */
+BUILD_ASSERT(sizeof(epd_moon) == ACTIVE_COLUMNS * COLUMN_BYTES);
+BUILD_ASSERT(sizeof(epd_cat) == ACTIVE_COLUMNS * COLUMN_BYTES);
+BUILD_ASSERT(sizeof(epd_train) == ACTIVE_COLUMNS * COLUMN_BYTES);
+
+/* 原厂 GC 全刷波形表 LUT_GC，共 5 组，每组 42 B，未显式初始化的尾部由 C 填零。
+ * 依据 B：原厂 demo LUT_GC 与 LUTGC()。各组完整送入 0x20～0x24，不按非零字节截断。 */
+static const uint8_t gc_lut[5][42] = {
+    { 0x01,0x18,0x04,0x0e,0x0a,0x01,0x01, 0x01,0x0a,0,0,0,1,1, 1 },
+    { 0x01,0x58,0x04,0x8e,0x8a,0x01,0x01, 0x01,0x0a,0,0,0,1,1, 1 },
+    { 0x01,0x18,0x04,0x8e,0x8a,0x01,0x01, 0x01,0x0a,0,0,0,1,1, 1 },
+    { 0x01,0x18,0x04,0x4e,0x0a,0x01,0x01, 0x01,0x4a,0,0,0,1,1, 1 },
+    { 0x01,0x98,0x04,0x4e,0x0a,0x01,0x01, 0x01,0x4a,0,0,0,1,1, 1 },
+};
+
+/* 依据 B：原厂例程 LUT_DU 与 LUTDU()。取例程实际发送的前 210 B，
+ * 按 VCOM、WW、BW、WB、BB 顺序写 0x20～0x24，每组 42 B，包含 27 B 零尾。 */
+static const uint8_t du_lut[5][42] = {
+    {1,0x06,1,0x06,0x06,1,1, 1,0x04,1,1,0,1,1, 1},
+    {1,0x06,0x81,0x06,0x06,1,1, 1,0x04,1,1,0,1,1, 1},
+    {1,0x86,0x81,0x86,0x86,1,1, 1,0x84,0x81,1,0,1,1, 1},
+    {1,0x46,0x41,0x46,0x46,1,1, 1,0x44,0x41,1,0,1,1, 1},
+    {1,0x06,1,0x06,0x06,1,1, 1,0x04,1,0x41,0,1,1, 1},
+};
+
+/* 原厂方向 2 初始化表（依据 B：3.9_SE0390NQZ02_UC8279d 540x800.c）。cmd 为命令，size 为有效参数数；data 尾部零填充不额外发送。未核实的电源/扫描位保持原厂字节。 */
+static const struct {
+    uint8_t cmd, size, data[9];    /* 命令码、有效参数数、最多九个参数。 */
+} init_sequence[] = {
+    { 0x00, 2, { 0x3b, 0x4a } },    /* 原厂面板设置，方向 2。 */
+    { 0x91, 0, { 0 } },             /* 窗口模式命令，无参数。 */
+    /* 窗口参数：原厂方向 2 的 9 B（00 00 03 1F 00 00 02 1B 01），
+     * 端点为 799 和 539，末字节沿用厂家值；具体位定义未核实。 */
+    { 0x90, 9, { 0, 0, 0x03, 0x1f, 0, 0, 0x02, 0x1b, 1 } },
+    { 0x03, 1, { 0x20 } },                      /* 原厂内部设置，位定义未核实。 */
+    { 0x01, 5, { 3, 0, 0x78, 0x78, 0x17 } },    /* 电源设置，5 B 原厂参数。 */
+    { 0x06, 3, { 0x25, 0x25, 0x3c } },          /* 升压设置，3 B 原厂参数。 */
+    { 0x82, 1, { 0x20 } },                      /* VCOM 电压设置，原厂编码。 */
+    { 0x30, 1, { 0x0f } },                      /* 原厂帧频编码 0F=80 Hz。 */
+    { 0x50, 1, { 0xb7 } },                      /* 初始化边框波形参数。 */
+    { 0xe1, 1, { 2 } },                         /* Gate 扫描模式，原厂值 02。 */
+};
+
+/* GPIO0～31 对应 A 组，32～63 对应 B 组（依据 A：board_cfg.h 的 CONFIG_GPIO_PIN2NAME）。 */
+static const struct device *ports[2];
+
+/* worker 独占的 4 列 × 100 B 暂存。transfer() 同步发送返回后才覆盖，避免分配整帧 RAM。 */
+static uint8_t image_block[BLOCK_COLUMNS * COLUMN_BYTES];
+
+/* 回调对象需在注册期间保持存活；callback_added 防止重复把同一节点插入 GPIO 回调链。 */
+static struct gpio_callback busy_callback;
+static bool callback_added;
+
+/* ISR 写入 BUSY 下降沿的 uptime 低 32 位；信号量传递事件，原子变量传递发生时刻。 */
+static atomic_t busy_asserted_at;
+static K_SEM_DEFINE(busy_falling, 0, 1);
+
+/* 单条待处理请求。status_lock 保护 pending、路径和排队时间，以及已发布的面板与阅读状态。 */
+static K_SEM_DEFINE(request_pending, 0, 1);
+static K_MUTEX_DEFINE(status_lock);
+
+/* COLD 尚未初始化，READY 可发新操作，ASLEEP 为深睡，FAULT 须复位重建；有效阅读请求自动恢复。 */
+enum panel_state { COLD, READY, ASLEEP, FAULT };
+static enum panel_state panel_state = COLD;    /* 上电尚未向面板发初始化。 */
+static const char *const state_names[] = { "cold", "ready", "asleep", "fault" };
+static enum epd_request pending;    /* 仅在 request_pending 通知后消费。 */
+static struct epd_status status = { .phase = "idle" };
+static struct epd_reader_status book;          /* 已发布的阅读状态，不包含正准备显示的页。 */
+static char pending_path[EPD_BOOK_PATH_SIZE];    /* 保存路径副本，Shell 回调返回后仍有效。 */
+static uint32_t queued_at;                       /* 入队时的 uptime 低 32 位，单位 ms。 */
+static struct fs_file_t book_file;              /* worker 独占句柄和读游标。 */
+
+/**
+ * @brief          在同一把锁内取得阅读和面板快照。
+ * @param   out    [输出] 非空，接收书籍、页码、波形和历史状态。
+ * @param   panel  [输出] 非空，接收本轮阶段、结果和计时。
+ * @retval         无
+ * @note           供 epd reader status 使用，两份快照对应同一个发布时点。
+ */
+void epd_reader_get_status(struct epd_reader_status *out, struct epd_status *panel)
+{
+    /* 一次加锁复制两份状态，避免翻页途中读到新页码配上旧刷新结果。 */
+    k_mutex_lock(&status_lock, K_FOREVER);
+    *out = book;
+    *panel = status;
+    panel->state = state_names[panel_state];
+    k_mutex_unlock(&status_lock);
+}
+
+/**
+ * @brief        在状态锁内复制面板状态和最近一次操作的计时。
+ * @param   out  [输出] 非空，接收完整 epd_status 快照。
+ * @retval       无
+ * @note         供 epd status 使用。返回的状态和阶段字符串均为静态文本。
+ */
+void epd_get_status(struct epd_status *out)
+{
+    /* 锁覆盖状态复制和 state 字符串选择，避免读到一半更新的快照。 */
+    k_mutex_lock(&status_lock, K_FOREVER);
+    *out = status;
+    out->state = state_names[panel_state];
+    k_mutex_unlock(&status_lock);
+}
+
+/**
+ * @brief            校验面板状态并发布单条异步请求。
+ * @param   request  [输入] 待执行操作。
+ * @param   path     [输入] 仅打开书籍时提供，经长度校验后复制，其他操作传 NULL。
+ * @retval           0 已入队；-EINVAL 请求无效；-EBUSY 操作在途；-EACCES 须初始化；-EALREADY 已深睡。
+ * @note             阶段 1 核对请求与面板状态 → 2 复制参数并通知 worker。
+ */
+static int enqueue(enum epd_request request, const char *path)
+{
+    /* 阶段 1｜先持状态锁检查枚举、在途状态和初始化前提。拒绝时既不写 pending，也不发信号量。 */
+    int err = 0;            /* 默认接受，任一状态校验失败则修改。 */
+
+    k_mutex_lock(&status_lock, K_FOREVER);
+    if(request < EPD_INIT || request >= EPD_REQUEST_COUNT)
+    {
+        err = -EINVAL;
+    }
+    else if(status.running)
+    {
+        err = -EBUSY;       /* pending/面板正被上一请求占用。 */
+    }
+    else if(request < EPD_BOOK_CLOSE && request != EPD_INIT &&
+            (panel_state == COLD || (panel_state == FAULT && request < EPD_BOOK_OPEN)))
+    {
+        /* COLD 的显示请求须先 init。FAULT 中书页可自动复位；无须写屏的阅读命令不受此限制。 */
+        err = -EACCES;
+    }
+    else if(request == EPD_SLEEP && panel_state == ASLEEP)
+    {
+        err = -EALREADY;    /* 已深睡，重复 sleep 不入队。 */
+    }
+    else
+    {
+        /* 阶段 2｜在同一锁内写请求和 queued 状态，然后发信号。worker 取得锁后才读取，避免覆盖在途请求。 */
+        if(path)
+        {
+            /* Shell 的 argv 生命周期只到回调返回。在锁内复制已验长度的路径，再给出请求信号量。 */
+            strcpy(pending_path, path);
+        }
+        pending = request;
+        queued_at = k_uptime_get_32();
+        status = (struct epd_status){ .phase = "queued", .running = true };
+        k_sem_give(&request_pending);
+    }
+    k_mutex_unlock(&status_lock);
+    return err;
+}
+
+/**
+ * @brief            将无需路径的操作交给 worker。
+ * @param   request  [输入] 有效 epd_request，打开书籍使用 epd_reader_open()。
+ * @retval           0 已排队，-EINVAL 请求无效，-EBUSY 有请求在途。
+ *                   -EACCES 须先初始化，-EALREADY 已深睡。
+ * @note             入队成功后查看 epd status 或 epd reader status 确认执行结果。
+ */
+int epd_submit(enum epd_request request)
+{
+    /* 打开书必须携带路径，阻止无参接口提交 OPEN。 */
+    return request == EPD_BOOK_OPEN ? -EINVAL : enqueue(request, NULL);
+}
+
+/**
+ * @brief         检查 NOR 书籍路径并将打开请求交给 worker。
+ * @param   path  [输入] 以空字符终止的 /NOR:/ 路径，含文件名，入队时复制。
+ * @retval        0 表示已排队，-EINVAL 表示路径无效，-ENAMETOOLONG 表示路径太长；其他接纳错误见 epd_submit()。
+ * @note          文件检查、打开和以 GC 显示第一页由 worker 执行。换成另一条路径前先关闭当前书。
+ */
+int epd_reader_open(const char *path)
+{
+    /* 仅接受 /NOR:/ 下的非空路径，文件是否存在由 worker 查询，不在 Shell 阻塞读盘。 */
+    if(!path || strncmp(path, "/NOR:/", 6) || !path[6])
+    {
+        return -EINVAL;
+    }
+
+    /* 给终止空字符留一个字节，避免覆盖待处理路径缓冲。 */
+    if(strlen(path) >= sizeof(pending_path))
+    {
+        return -ENAMETOOLONG;
+    }
+    return enqueue(EPD_BOOK_OPEN, path);
+}
+
+/**
+ * @brief         在状态锁内更新当前操作阶段。
+ * @param   name  [输入] 静态阶段字符串，后续 status 会借用此指针。
+ * @retval        无
+ * @note          调用方为 worker 及其同步子流程。
+ */
+static void phase(const char *name)
+{
+    /* 只更新阶段指针；锁内没有 GPIO 或 BUSY 等待，减少阻塞状态查询的时间。 */
+    k_mutex_lock(&status_lock, K_FOREVER);
+    status.phase = name;
+    k_mutex_unlock(&status_lock);
+}
+
+/**
+ * @brief          按芯片绝对 GPIO 编号驱动一个 EPD 输出信号。
+ * @param   gpio   [输入] 板级定义的绝对引脚号，已由 configure() 配置。
+ * @param   level  [输入] 0 为物理低电平，非零为物理高电平。
+ * @retval         0 表示写出成功，负值由 GPIO API 返回。
+ * @note           依据 A：gpio_pin_set_raw() 通过 gpio_acts_api 的端口置位/清零入口操作锁存。
+ */
+static int drive(unsigned int gpio, int level)
+{
+    /* 绝对编号除 32 选端口，取模 32 选组内 pin；raw API 对非零值直接置高，保持单线物理极性。 */
+    return gpio_pin_set_raw(ports[gpio / 32], gpio % 32, level);
+}
+
+/**
+ * @brief     读取墨水屏 BUSY# 的原始输入电平。
+ * @param     无
+ * @retval    0 表示忙，1 表示空闲，负值为 GPIO 读取错误。
+ * @note      依据 A：EPD_BUSY_GPIO 和 gpio_pin_get_raw()；电平约定见移植方案接线表。
+ */
+static int busy_level(void)
+{
+    /* 读物理电平，BUSY# 低有效。采用 raw 读取避免逻辑反相改变判据。 */
+    return gpio_pin_get_raw(ports[EPD_BUSY_GPIO / 32], EPD_BUSY_GPIO % 32);
+}
+
+/**
+ * @brief         在 BUSY# 下降沿回调中记录起始时刻并通知刷新线程。
+ * @param   dev   [输入] 产生 GPIO 中断的设备，本函数未使用。
+ * @param   cb    [输入] 注册的回调对象，本函数未使用。
+ * @param   pins  [输入] 触发引脚位图，本函数未使用。
+ * @retval        无
+ * @note          由 configure() 注册 gpio_init_callback()，refresh() 临时开启下降沿中断。中断内只保存时间并释放信号量。
+ */
+static void busy_irq(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
+{
+    /* 先记录 ISR 时刻再通知等待方，避免 worker 先醒来却读到上一轮时间。 */
+    atomic_set(&busy_asserted_at, k_uptime_get_32());
+    k_sem_give(&busy_falling);
+}
+
+/**
+ * @brief     绑定 GPIOA/B，配置五路输出和一路 BUSY 输入，并注册下降沿回调。
+ * @param     无
+ * @retval    0 表示准备完成，-ENODEV 表示端口未绑定，其他负值为 GPIO 配置或注册失败。
+ * @note      阶段 1 准备初值并绑定端口 → 2 配置引脚 → 3 注册回调。失败由 worker() 标为 FAULT，重新 init 时再次配置。
+ */
+static int configure(void)
+{
+    /* 阶段 1｜按板级信号定义设置初值：CS/RST 高为不选中和释放，CLK 低为空闲，SDI 低，DC 高为数据，BUSY 输入。 */
+    static const struct {
+        uint8_t gpio;                     /* 绝对 GPIO 引脚号。 */
+        gpio_flags_t flags;               /* 方向及输出物理初值。 */
+    } pins[] = {
+        { EPD_CS_GPIO, GPIO_OUTPUT_HIGH }, { EPD_RST_GPIO, GPIO_OUTPUT_HIGH },
+        { EPD_CLK_GPIO, GPIO_OUTPUT_LOW }, { EPD_SDI_GPIO, GPIO_OUTPUT_LOW },
+        { EPD_DC_GPIO, GPIO_OUTPUT_HIGH }, { EPD_BUSY_GPIO, GPIO_INPUT },
+    };
+    ports[0] = device_get_binding(CONFIG_GPIO_A_NAME);
+    ports[1] = device_get_binding(CONFIG_GPIO_B_NAME);
+
+    /* 缺任一端口就不能配置完整六线，返回 -ENODEV，不继续访问设备。 */
+    if(!ports[0] || !ports[1])
+    {
+        return -ENODEV;
+    }
+
+    /* 阶段 2｜逐脚配置输入输出。依据 A：gpio_acts_config() 先预装输出初值，再设置 GPIO_CTL 方向/复用，减少误脉冲；单脚失败即停止。 */
+    for(size_t i = 0; i < ARRAY_SIZE(pins); i++)
+    {
+        uint8_t gpio = pins[i].gpio;      /* 本次配置的绝对引脚号。 */
+
+        int err = gpio_pin_configure(ports[gpio / 32], gpio % 32, pins[i].flags);
+        if(err)
+        {
+            return err;
+        }
+    }
+
+    /* 阶段 3｜首次注册 BUSY 回调时用组内位图，只在短临界区修改回调链。注册失败不置 added，下次 init 可重试。 */
+    if(!callback_added)
+    {
+        gpio_init_callback(&busy_callback, busy_irq, BIT(EPD_BUSY_GPIO % 32));
+        unsigned int key = irq_lock();    /* 保存原中断状态，保护回调链更新。 */
+        int err = gpio_add_callback(ports[EPD_BUSY_GPIO / 32], &busy_callback);
+        irq_unlock(key);
+        if(err)
+        {
+            return err;
+        }
+        callback_added = true;
+    }
+    return 0;
+}
+
+/**
+ * @brief         通过 GPIO 模拟 SPI Mode 0，以最高位先发写出一个字节。
+ * @param   data  [输入] 待发送的命令或数据字节。
+ * @retval        0 表示八位发完，负值为 GPIO 写入失败。
+ * @note          CS 与 DC 由 transfer() 管理。依据 A：drive()、k_busy_wait()；实际 SCLK 还含 GPIO 调用开销和调度。
+ */
+static int write_byte(uint8_t data)
+{
+    /* 从 bit7 到 bit0 逐位发送。先设置 SDI，再等 2 µs 后拉高 CLK，保持 2 µs 后拉低。任一 GPIO 写失败立即退出，transfer() 尝试释放片选。 */
+    for(uint8_t mask = 0x80; mask; mask >>= 1)
+    {
+        int err = drive(EPD_SDI_GPIO, data & mask);
+        if(err)
+        {
+            return err;
+        }
+        k_busy_wait(2);    /* SDI 建立时间，单位 µs。 */
+        err = drive(EPD_CLK_GPIO, 1);
+        if(err)
+        {
+            return err;
+        }
+        k_busy_wait(2);    /* SCLK 高电平保持时间，单位 µs。 */
+        err = drive(EPD_CLK_GPIO, 0);
+        if(err)
+        {
+            return err;
+        }
+    }
+    return 0;
+}
+
+/**
+ * @brief           选定命令/数据电平，将缓冲区分段写到面板。
+ * @param   data    [输入] false 选命令 DC=0，true 选数据 DC=1。
+ * @param   bytes   [输入] 至少 length 字节的只读缓冲。
+ * @param   length  [输入] 发送长度，单位字节，0 时不发送字节。
+ * @retval          0 表示段内发送和释放 CS 成功，负值为首个 GPIO 或写出错误。
+ * @note            依据 A：CONFIG_EPD_SE0390NQZ02_BYTE_CS；默认每段共用一次片选，诊断项启用时每字节释放片选。
+ */
+static int transfer(bool data, const uint8_t *bytes, size_t length)
+{
+    /* 先选 DC 再拉低 CS，控制器以此区分命令与参数/像素；错误时不进入数据发送循环。 */
+    int err = drive(EPD_DC_GPIO, data);
+    while(!err && length)
+    {
+        /* 按对照选项确定本段字节数，默认整段共用 CS，逐字节模式用于波形对照。 */
+        size_t count = IS_ENABLED(CONFIG_EPD_SE0390NQZ02_BYTE_CS) ? 1 : length;
+        err = drive(EPD_CS_GPIO, 0);
+        for(size_t i = 0; !err && i < count; i++)
+        {
+            err = write_byte(*bytes++);
+        }
+
+        /* 即使写字节失败也尝试释放 CS。保留此前首错，否则报告释放失败。 */
+        int deselect = drive(EPD_CS_GPIO, 1);
+        if(!err)
+        {
+            err = deselect;
+        }
+        length -= count;
+    }
+    return err;
+}
+
+/**
+ * @brief           先发一个控制器命令，再按 DC=1 发送其参数。
+ * @param   cmd     [输入] UC8279D 命令字节。
+ * @param   params  [输入] 可读参数缓冲，length=0 时可为空。
+ * @param   length  [输入] 参数字节数。
+ * @retval          0 表示命令及参数发送成功，负值由 transfer() 返回。
+ * @note            面板为单向写入，无 MISO 回读，返回成功代表 GPIO 发送完成。
+ */
+static int command(uint8_t cmd, const uint8_t *params, size_t length)
+{
+    /* DC=0 送命令，再切到 DC=1 送参数；命令失败或无参数时不执行第二次传输。 */
+    int err = transfer(false, &cmd, 1);
+    if(!err && length)
+    {
+        err = transfer(true, params, length);
+    }
+    return err;
+}
+
+/**
+ * @brief             轮询 BUSY#，直至屏空闲或达到绝对截止时间。
+ * @param   stage     [输入] 对应等待阶段的静态日志标签。
+ * @param   deadline  [输入] k_uptime_get() 时间基准上的截止毫秒。
+ * @retval            0 表示 BUSY# 高，负值为 GPIO 错误，-ETIMEDOUT 表示到期仍忙。
+ * @note              每次忙采样后睡眠 1 ms，让系统任务运行。超时由 worker() 将本轮置为 FAULT。
+ */
+static int wait_high(const char *stage, int64_t deadline)
+{
+    /* 发布阶段后轮询同一个绝对毫秒期限，GPIO 错误或超时都停止当前请求。 */
+    phase(stage);
+    while(k_uptime_get() <= deadline)
+    {
+        int level = busy_level();    /* 物理输入电平或 GPIO 错误。 */
+
+        if(level != 0)
+        {
+            return level < 0 ? level : 0;
+        }
+        k_msleep(1);                 /* 忙时让出 CPU，下一轮仍使用原期限。 */
+    }
+    return -ETIMEDOUT;
+}
+
+/**
+ * @brief      判断控制器坐标是否落在边框或四个大小不同的角标上。
+ * @param   x  [输入] 有效 Source 列编号 0～539。
+ * @param   y  [输入] Gate 像素编号 0～799。
+ * @retval     true 为黑点，false 为白点。
+ * @note       四角不对称，便于识别方向、镜像和宽高转置。
+ */
+static bool border_ink(unsigned int x, unsigned int y)
+{
+    /* 外围两像素黑边用于检查有效画面边界。四角用不同尺寸辨认方向。 */
+    if(x < 2 || x >= ACTIVE_COLUMNS - 2 || y < 2 || y >= GATE_PIXELS - 2)
+    {
+        return true;
+    }
+
+    /* 按列所属半区选左/右侧角标，再根据 Gate 坐标选择上/下角。FPC 朝下预览的 y 为 799−Gate。 */
+    if(x < ACTIVE_COLUMNS / 2)
+    {
+        return (x < 12 && y < 16) || (x < 36 && y >= GATE_PIXELS - 32);
+    }
+    return (x >= ACTIVE_COLUMNS - 24 && y < 24) ||
+           (x >= ACTIVE_COLUMNS - 48 && y >= GATE_PIXELS - 40);
+}
+
+/**
+ * @brief            把一种测试图案或内置图库的一列转换为 1 bpp 线序字节。
+ * @param   pattern  [输入] 由 epd_submit() 校验过的显示请求。
+ * @param   x        [输入] 控制器 Source 列号 0～599。
+ * @param   column   [输出] 可写 COLUMN_BYTES 字节的缓冲。
+ * @retval           无
+ * @note             依据 A：《二次元图库/执行方案》，黑 0 白 1；每列 100 B，Gate 先高位。尾部 60 列恒白。
+ */
+static void fill_column(enum epd_request pattern, unsigned int x, uint8_t *column)
+{
+    /* 以请求编号映射只读点阵，其余项为 NULL，使用生成图案逻辑。 */
+    static const uint8_t *const picture[EPD_REQUEST_COUNT] = {
+        [EPD_MOON] = epd_moon, [EPD_CAT] = epd_cat, [EPD_TRAIN] = epd_train,
+    };
+
+    /* 白/黑和 dummy 列直接按字节填充。即使显示全黑，x≥540 的物理填充仍为白。 */
+    if(pattern == EPD_WHITE || pattern == EPD_BLACK || x >= ACTIVE_COLUMNS)
+    {
+        memset(column, pattern == EPD_BLACK && x < ACTIVE_COLUMNS ? 0 : 0xff, COLUMN_BYTES);
+        return;
+    }
+
+    /* 文件已按 Source 列打包，直接复制 x×100 起的 100 B，无需运行时旋转。 */
+    if(picture[pattern])
+    {
+        memcpy(column, picture[pattern] + x * COLUMN_BYTES, COLUMN_BYTES);
+        return;
+    }
+
+    /* 棋盘格每格 32×32 像素（4 B Gate）；边框则逐像素清位，确保每列 bit7 对应最先传输的 Gate。 */
+    for(unsigned int i = 0; i < COLUMN_BYTES; i++)
+    {
+        if(pattern == EPD_CHECKER)
+        {
+            column[i] = ((x / 32 + i / 4) % 2) ? 0 : 0xff;
+        }
+        else
+        {
+            uint8_t value = 0xff;
+            for(unsigned int bit = 0; bit < 8; bit++)
+            {
+                if(border_ink(x, i * 8 + bit))
+                {
+                    value &= ~(0x80 >> bit);
+                }
+            }
+            column[i] = value;
+        }
+    }
+}
+
+/**
+ * @brief            发送 RAM 写命令，并逐批写满控制器的 60,000 字节帧。
+ * @param   ram_cmd  [输入] 0x10 旧图 RAM 或 0x13 新图 RAM。
+ * @param   pattern  [输入] 本帧图案或阅读操作，阅读时用于生成白色填充列。
+ * @param   file     [输入输出] 已定位到页首的只读文件句柄；传 NULL 时从内置图案生成。
+ * @retval           0 表示全帧写完；短读为 -EIO；GPIO 和文件系统负值原样上送。
+ * @note             阶段 1 发送 RAM 命令 → 2 分块生成并写出 → 3 保存发送耗时。只写 RAM，刷新由 operate() 单独触发。
+ */
+static int send_frame(uint8_t ram_cmd, enum epd_request pattern, struct fs_file_t *file)
+{
+    /* 阶段 1｜先发送 0x10/0x13，让控制器接收后续全帧字节。起始时间也纳入 image_ms。 */
+    uint32_t start = k_uptime_get_32();    /* 本帧起始毫秒，取低 32 位。 */
+    int err = command(ram_cmd, NULL, 0);
+    BUILD_ASSERT(RAM_COLUMNS % BLOCK_COLUMNS == 0);
+
+    /* 有效区结束必须和读块边界重合，以免把下一页开头当成本页尾部。 */
+    BUILD_ASSERT(ACTIVE_COLUMNS % BLOCK_COLUMNS == 0);
+
+    /* 阶段 2｜每 400 B 对应四列，板端只从 NOR 读取 540 个有效列。后 60 列由 fill_column() 填白。
+     * 两种列数都整除四，任何一块未读满或发送失败都停止写入。 */
+    for(unsigned int x = 0; !err && x < RAM_COLUMNS; x += BLOCK_COLUMNS)
+    {
+        /* 文件游标已在页首，优先读有效列；达到尾部后本帧不再访问 NOR。 */
+        if(file && x < ACTIVE_COLUMNS)
+        {
+            ssize_t n = fs_read(file, image_block, sizeof(image_block));
+
+            /* 依据 A：fs_read() 返回实际字节数或负错误码。短读改为 -EIO，不把残页交给 AUTO。 */
+            if(n != sizeof(image_block))
+            {
+                err = n < 0 ? (int)n : -EIO;
+                break;
+            }
+        }
+        else
+        {
+            for(unsigned int i = 0; i < BLOCK_COLUMNS; i++)
+            {
+                fill_column(pattern, x + i, &image_block[i * COLUMN_BYTES]);
+            }
+        }
+        err = transfer(true, image_block, sizeof(image_block));
+        k_yield();
+    }
+    /* 阶段 3｜image_ms 为最近一次写帧耗时。按 DTM 命令另存 old_ms 或 new_ms，
+     * 双帧的两笔时间分别保留，均包含取数、传输和调度。 */
+    k_mutex_lock(&status_lock, K_FOREVER);
+    status.image_ms = k_uptime_get_32() - start;
+    if(ram_cmd == 0x10)
+    {
+        status.old_ms = status.image_ms;
+    }
+    else
+    {
+        status.new_ms = status.image_ms;
+    }
+    k_mutex_unlock(&status_lock);
+    return err;
+}
+
+/**
+ * @brief     配置引脚、复位屏并执行原厂方向 2 的初始化序列。
+ * @param     无
+ * @retval    0 表示初始化及白色旧图 RAM 写入完成，负值为 GPIO、等待或发送失败。
+ * @note      阶段 1 配置 GPIO → 2 复位并等空闲 → 3 发送初始化表 → 4 填白旧图 RAM。依据 B：原厂 demo 的 Scan direction 2 初始化序列；失败由 worker() 收尾。
+ */
+static int initialize(void)
+{
+    /* 阶段 1｜建立 GPIO 路径，失败直接上送。 */
+    phase("gpio");
+    int err = configure();
+    if(err)
+    {
+        return err;
+    }
+
+    /* 阶段 2｜RST# 拉低、拉高后各睡眠 100 ms，沿用原厂 demo 的复位序列；BUSY 必须回高才进入寄存器设置。 */
+    phase("reset");
+    err = drive(EPD_RST_GPIO, 0);
+    if(err)
+    {
+        return err;
+    }
+    k_msleep(100);
+    err = drive(EPD_RST_GPIO, 1);
+    if(err)
+    {
+        return err;
+    }
+    k_msleep(100);
+    err = wait_high("reset-idle", k_uptime_get() + READY_MS);
+    if(err)
+    {
+        return err;
+    }
+
+    /* 阶段 3｜按原厂顺序发送初始化表，参数长度由 size 控制；任一发送失败不写旧图。 */
+    phase("init-registers");
+    for(size_t i = 0; i < ARRAY_SIZE(init_sequence); i++)
+    {
+        err = command(init_sequence[i].cmd, init_sequence[i].data, init_sequence[i].size);
+        if(err)
+        {
+            return err;
+        }
+    }
+
+    /* 阶段 4｜DTM1（0x10）送整帧白色旧图，建立初始化背景，但此处尚未发 AUTO 刷新。 */
+    phase("clear-old-ram");
+    return send_frame(0x10, EPD_WHITE, NULL);
+}
+
+/**
+ * @brief     发送 AUTO 刷新命令，并分别确认 BUSY# 拉低和回高。
+ * @param     无
+ * @retval    0 表示观察到完整 BUSY 周期且中断关闭成功，-ETIMEDOUT 为任一阶段超时，其他负值为 GPIO/发送错误。
+ * @note      阶段 1 等待空闲 → 2 注册本次下降沿观察并触发 → 3 校验拉低时限 → 4 等待释放 → 5 关闭中断并保存耗时。
+ */
+static int refresh(void)
+{
+    /* BUSY 接在 GPIOB 的组内引脚 3，port/pin 用于配置本次边沿观察；0xA5 是原厂 AUTO 触发参数。 */
+    const struct device *port = ports[EPD_BUSY_GPIO / 32];
+    gpio_pin_t pin = EPD_BUSY_GPIO % 32;
+    const uint8_t trigger = 0xa5;
+
+    /* 阶段 1｜确保屏空闲后才准备本次刷新，当前仍忙或读取失败直接退出。 */
+    int err = wait_high("refresh-idle", k_uptime_get() + READY_MS);
+    if(err)
+    {
+        return err;
+    }
+
+    /* 阶段 2｜先开启 BUSY# 下降沿中断再清信号量，然后记录触发开始时间，发 0x17 A5，避免刷新很快拉低时漏观察。 */
+    phase("refresh-trigger");
+    err = gpio_pin_interrupt_configure(port, pin, GPIO_INT_EDGE_FALLING);
+    if(err)
+    {
+        return err;
+    }
+    k_sem_reset(&busy_falling);
+    int64_t start          = k_uptime_get();       /* 发 AUTO 前的绝对毫秒。 */
+    uint32_t assert_delay  = 0;                    /* 开始发 AUTO 到 BUSY 下降沿。 */
+    uint32_t busy_ms       = 0;                    /* BUSY 拉低后经过的毫秒数。 */
+
+    err = command(0x17, &trigger, 1);
+    if(!err)
+    {
+        /* 阶段 3｜用信号量观察 BUSY 下降沿，等待预算从发命令前起算；即使收到通知，也按 ISR 时间拒绝超期事件。 */
+        phase("busy-assert");
+        int64_t left = MAX(0, start + ASSERT_MS - k_uptime_get());
+        if(k_sem_take(&busy_falling, K_MSEC(left)))
+        {
+            err = -ETIMEDOUT;
+        }
+        else
+        {
+            /* uptime 低 32 位无符号差值可跨一次回绕，判断 ISR 是否在观察窗内发生。 */
+            assert_delay = (uint32_t)atomic_get(&busy_asserted_at) - (uint32_t)start;
+            if(assert_delay > ASSERT_MS)
+            {
+                err = -ETIMEDOUT;
+            }
+        }
+    }
+    if(!err)
+    {
+        /* 阶段 4｜以实际拉低的时间作起点，等待 BUSY# 回高，READY_MS 是该低电平阶段预算。 */
+        int64_t asserted = start + assert_delay;
+        err = wait_high("busy-release", asserted + READY_MS);
+        busy_ms = k_uptime_get() - asserted;
+    }
+
+    /* 阶段 5｜触发后的成功与失败均关闭边沿观察，保存总耗时和低电平耗时；首错优先，关闭失败也上报。 */
+    int disable = gpio_pin_interrupt_configure(port, pin, GPIO_INT_DISABLE);
+    k_mutex_lock(&status_lock, K_FOREVER);
+    status.refresh_ms = k_uptime_get() - start;    /* 包含触发、等待及关中断。 */
+    status.busy_ms    = busy_ms;                   /* 仅记录已捕获拉低的阶段。 */
+    k_mutex_unlock(&status_lock);
+    return err ? err : disable;
+}
+
+/**
+ * @brief                根据请求执行初始化、深睡、GC 或 DU 全帧刷新。
+ * @param   request      [输入] 已受理的面板或阅读请求。
+ * @param   reset_first  [输入] 深睡或故障态恢复时先复位初始化。
+ * @param   file         [输入输出] 目标页句柄，已到页首；内置图案传 NULL。
+ * @param   du           [输入] true 选原厂 DU 波形，false 选 GC。
+ * @param   dual_target  [输入] 双帧对照的目标页码，从 1 开始；0 只写目标帧。
+ * @retval               0 成功；初始化、文件、GPIO 或 BUSY 失败时返回对应负值。
+ * @note                 阶段 1 初始化或恢复 → 2 等空闲或深睡 → 3 写波形表 → 4 写帧并刷新。
+ */
+static int operate(enum epd_request request, bool reset_first, struct fs_file_t *file,
+                   bool du, uint32_t dual_target)
+{
+    /* 阶段 1｜显式 init、深睡或故障恢复先复位。显式 init 到此结束，显示请求初始化成功后才继续。 */
+    if(request == EPD_INIT || reset_first)
+    {
+        int err = initialize();
+        if(err || request == EPD_INIT)
+        {
+            return err;
+        }
+    }
+
+    /* 阶段 2｜确认空闲，深睡用 0x07 A5；成功后 worker 将状态设 ASLEEP，下次显示重新初始化。 */
+    int err = wait_high("panel-idle", k_uptime_get() + READY_MS);
+    if(err)
+    {
+        return err;
+    }
+
+    /* 0xA5 是原厂 EPD_sleep() 所用的深睡确认字，屏供电的物理电平未在此更改。 */
+    if(request == EPD_SLEEP)
+    {
+        const uint8_t key = 0xa5;
+        phase("deep-sleep");
+        return command(0x07, &key, 1);
+    }
+
+    /* 阶段 3｜GC 与 DU 均传整帧，差别是 0x50 的边框参数和五组 LUT。
+     * 依据 B：原厂 LUTGC() / LUTDU()，GC 用 0x97，DU 用 0xD7。发送失败不进入显存写入。 */
+    const uint8_t border = du ? 0xd7 : 0x97;
+    const uint8_t (*lut)[42] = du ? du_lut : gc_lut;
+    phase(du ? "du-lut" : "gc-lut");
+    err = command(0x50, &border, 1);
+    for(size_t i = 0; !err && i < ARRAY_SIZE(gc_lut); i++)
+    {
+        err = command(0x20 + i, lut[i], sizeof(lut[i]));
+    }
+    if(err)
+    {
+        return err;
+    }
+
+    /* 阶段 4｜双帧对照先用 0x10 送上次成功显示页，再定位目标页；前进、后退共用同一历史定义。
+     * 单帧直接用 0x13 写目标页。定位或写帧失败均不发 AUTO。此处只规定发送顺序，
+     * 控制器在当前配置下如何用 0x10 的数据参与 DU 尚未核实。 */
+    if(dual_target)
+    {
+        phase("write-previous");
+        err = fs_seek(file, (book.page - 1) * PAGE_BYTES, FS_SEEK_SET);
+        if(!err)
+        {
+            err = send_frame(0x10, request, file);
+        }
+        if(!err)
+        {
+            err = fs_seek(file, (dual_target - 1) * PAGE_BYTES, FS_SEEK_SET);
+        }
+        if(err)
+        {
+            return err;
+        }
+    }
+    /* 所需帧全部写完才发一次 AUTO，并等待 BUSY# 先拉低后回高。 */
+    phase("write-image");
+    err = send_frame(0x13, request, file);
+    return err ? err : refresh();
+}
+
+/**
+ * @brief            验证 NOR 文件并定位到目标页，完成前不访问面板。
+ * @param   request  [输入] 打开、下一页或上一页。
+ * @param   next     [输出] 候选阅读状态，仅成功刷新后发布。
+ * @param   opened   [输出] 新打开句柄时置 true，由 worker 据此清理。
+ * @retval           0 定位成功，-EBADF 未打开书，-EBUSY 须先关旧书。
+ *                   -EINVAL 点阵格式错误，-ERANGE 已达首页或末页，其他负值由文件系统返回。
+ * @note             阶段 1 选择路径 → 2 验证文件与页界 → 3 打开或复用句柄 → 4 定位目标页。依据 A：fs_stat、fs_open、fs_seek。
+ */
+static int prepare_page(enum epd_request request, struct epd_reader_status *next,
+                        bool *opened)
+{
+    /* 阶段 1｜OPEN 用排队时复制的路径，其他翻页用当前书。没有已显示页时无法前后翻。 */
+    const bool opening = request == EPD_BOOK_OPEN;
+    const char *path   = opening ? pending_path : book.path;
+
+    phase("reader-file");
+    if(!opening && !book.page)
+    {
+        return -EBADF;
+    }
+
+    /* 打开不同路径时保留现有句柄，要求调用方先执行 close。 */
+    if(opening && book.path[0] && strcmp(book.path, path))
+    {
+        phase("close-current-book");
+        return -EBUSY;
+    }
+
+    /* 阶段 2｜先查询目录项，只有常规文件、长度为非零整页且不超过 INT32_MAX 才可定位。
+     * 已打开书翻页还要求总页数一致；到首页或末页直接拒绝，屏面保持原状。 */
+    struct fs_dirent entry;
+    int err = fs_stat(path, &entry);
+    if(err)
+    {
+        return err;
+    }
+    if(entry.type != FS_DIR_ENTRY_FILE || !entry.size || entry.size > INT32_MAX ||
+       entry.size % PAGE_BYTES)
+    {
+        return -EINVAL;
+    }
+    uint32_t pages = entry.size / PAGE_BYTES;
+    if(!opening && pages != book.pages)
+    {
+        return -EINVAL;
+    }
+    if(request == EPD_BOOK_PREV && book.page == 1)
+    {
+        phase("first-page");
+        return -ERANGE;
+    }
+    if(request == EPD_BOOK_NEXT && book.page == pages)
+    {
+        phase("last-page");
+        return -ERANGE;
+    }
+
+    /* 阶段 3｜没有当前书才打开只读文件，标记本次新持有的句柄。再次 open 同一路径复用原句柄。 */
+    if(!book.path[0])
+    {
+        fs_file_t_init(&book_file);
+        err = fs_open(&book_file, path, FS_O_READ);
+        if(err)
+        {
+            return err;
+        }
+        *opened = true;
+    }
+
+    /* 阶段 4｜页码从 1 开始，NOR 偏移为 (页码−1)×54,000。只写候选状态，失败仍保留上一成功页。 */
+    next->page = opening ? 1 : (request == EPD_BOOK_NEXT ? book.page + 1 : book.page - 1);
+    next->pages = pages;
+    if(opening)
+    {
+        strcpy(next->path, path);
+    }
+    return fs_seek(&book_file, (next->page - 1) * PAGE_BYTES, FS_SEEK_SET);
+}
+
+/**
+ * @brief       串行执行 Shell 提交的墨水屏请求，统一更新面板与阅读状态。
+ * @param   p1  [输入] 线程启动参数，本函数不使用。
+ * @param   p2  [输入] 线程启动参数，本函数不使用。
+ * @param   p3  [输入] 线程启动参数，本函数不使用。
+ * @retval      无，常驻线程，不返回。
+ * @note        由 K_THREAD_DEFINE 静态创建（栈 3072 B、优先级 10），靠 request_pending 取请求，
+ *              一次只处理一条：面板只有一组 SPI 线和一根 BUSY，两条请求并发会打乱刷新时序。
+ * @note        读本函数前需要的最小器件知识：
+ *              1) 墨水屏靠电泳粒子成像，断电保持图像，因此"显示完就深睡"是正常流程；
+ *              2) 刷新靠 LUT（波形表）驱动，表由屏厂提供；
+ *              3) GC（全刷）用长波形把粒子推到饱和黑白，画面干净但会闪、耗时秒级；
+ *                 DU（局刷）用短波形做小幅修正，快且不闪，但粒子未饱和，反复使用累积残影，
+ *                 所以连续 10 次（DU_LIMIT）必须插一次 GC 清底；
+ *              4) 时序：写显存（0x10 旧帧、0x13 新帧）→ 0x17 A5 触发 → BUSY# 拉低 → 回高结束；
+ *              5) 一页 54,000 B（540×800、1bpp），控制器实际写 600×800 bit，多出的 60 列填白。
+ * @note        阶段 1 取请求与状态 → 2 申请唤醒锁 → 3 分派操作 → 4 回滚失败状态并清理 → 5 发布结果。
+ */
+static void worker(void *p1, void *p2, void *p3)
+{
+    /* 死循环即常驻线程：每轮只处理一条请求，处理完回到 k_sem_take 上继续睡。
+       这样 Shell 命令只负责入队，不会被几秒的面板刷新卡住。 */
+    while(true)
+    {
+        /* 阶段 1｜取请求。enqueue() 在 Shell 回调里写好 pending、pending_path、queued_at 后 give 信号量，
+           这里醒来取走。锁内只做一次快照复制就立刻放锁：后面读 NOR、等 BUSY 要几百毫秒，
+           一直持锁会让 `epd reader status` 查询卡住。
+           pending_path 不复制到局部，因为 enqueue 在 give 之前就写完了，worker 是唯一消费者。 */
+        k_sem_take(&request_pending, K_FOREVER);                               /* 没有请求时永远阻塞，不占 CPU。 */
+        k_mutex_lock(&status_lock, K_FOREVER);                                 /* 与 Shell 入队、状态查询共用同一把互斥锁。 */
+        enum epd_request request = pending;                                    /* 本轮做什么：OPEN/PREV/NEXT/MODE/CLOSE/INIT/SLEEP 共用一个枚举。 */
+        enum panel_state result  = panel_state;                                /* 面板现状：COLD 未初始化 / READY 可用 / ASLEEP 深睡 / FAULT 需复位。 */
+        struct epd_reader_status next = book;                                  /* 候选状态：先改副本，成功才在阶段 5 覆盖 book；失败直接丢弃。 */
+        k_mutex_unlock(&status_lock);                                          /* 快照到手，后面的重活都在锁外做。 */
+
+        /* 阶段 2｜先拿唤醒锁再做任何 IO。读一页 NOR 54,000 B 加上面板刷新要几百毫秒到数秒，
+           中间若进休眠，SPI 时序会断、BUSY 可能永远等不到回高，所以整段必须锁住系统不休眠。 */
+        phase("wake-lock");                                                    /* 只改 status.phase，供状态查询与日志显示"卡在哪一步"。 */
+        bool reading = request >= EPD_BOOK_OPEN && request <= EPD_BOOK_PREV;   /* 仅这三条要读页数据，MODE/CLOSE 不读屏。 */
+        bool opened  = false;                                                  /* 本轮是否新开了文件句柄；阶段 4 失败时据此决定要不要关回去。 */
+        bool touched = false;                                                  /* 本轮是否已动过面板；阶段 4 失败时据此作废旧页基线。 */
+        int err = sys_wake_lock(FULL_WAKE_LOCK);                               /* 0 表示锁到手；非 0 就整段跳过，直接去阶段 5 报错。 */
+        if(!err)                                                               /* 只有拿到锁才允许碰文件与面板。 */
+        {
+            /* 阶段 3｜按请求分四类：关书、改波形偏好、改单双帧、其余（初始化/深睡/翻页）。 */
+            if(request == EPD_BOOK_CLOSE)
+            {
+                /* 关书只放掉文件句柄，不刷屏：墨水屏断电不掉图，屏上这一页继续留着；
+                   模式偏好（prefer_du、dual_frames）属于用户设置，也保留。 */
+                phase("reader-close");                  /* 日志出现 reader-close 就说明卡在关文件。 */
+                err = fs_close(&book_file);             /* 关不掉时句柄可能仍有效，阶段 4 会保留路径以便下次重试。 */
+                if(!err)                                /* 只有真正关成功才重置阅读状态。 */
+                {
+                    /* 复合字面量整体覆盖：除 prefer_du、dual_frames 外的字段（path、page、pages、
+                       du_count、history_valid、last_du…）全部归零，等于把"这本书"的进度清空。 */
+                    next = (struct epd_reader_status){ .prefer_du = book.prefer_du,
+                                                       .dual_frames = book.dual_frames };
+                }
+            }
+            else if(request == EPD_BOOK_MODE_GC || request == EPD_BOOK_MODE_DU)
+            {
+                /* 只改偏好不刷新：下次翻页才按新选择挑波形，当前画面保持不动。 */
+                phase("reader-mode");
+                next.prefer_du = request == EPD_BOOK_MODE_DU;      /* MODE_DU 置 true，MODE_GC 置 false。 */
+            }
+            else if(request == EPD_BOOK_SINGLE || request == EPD_BOOK_DUAL)
+            {
+                /* 同样只改配置；dual 只在真的走 DU 时才有意义，见下面 dual 的算法。 */
+                phase("reader-frames");
+                next.dual_frames = request == EPD_BOOK_DUAL;       /* DUAL 置 true，SINGLE 置 false。 */
+            }
+            else
+            {
+                if(reading)                                        /* 翻页类请求先把文件和页界查完，再决定动不动屏。 */
+                {
+                    /* prepare_page 只在 NOR 上干活：验页数、验文件长度、开或复用句柄、seek 到目标页。
+                       它返回非 0 时屏幕完全没被碰过，所以不会出现"刷到一半"的中间态。 */
+                    err = prepare_page(request, &next, &opened);   /* opened 由它置位：本轮新开句柄为 true。 */
+                }
+                if(!err)                                           /* 文件侧就失败则跳过整个显示流程。 */
+                {
+                    /* 选波形：DU 快但不干净，GC 慢但干净。五个条件同时成立才允许 DU：
+                       ① reading：只有翻页才刷新；② 不是 OPEN：首开没有旧帧可比；
+                       ③ result == READY：面板已初始化且上一帧留了可用图像，COLD/ASLEEP/FAULT 都得先初始化；
+                       ④ prefer_du：用户没要求用 GC；⑤ history_valid 且 du_count < 10：旧帧仍可信、且没连刷太多次。
+                       任一不满足就退回 GC —— 多花一两秒，换掉可能已经糊掉的底图。 */
+                    bool du   = reading && request != EPD_BOOK_OPEN && result == READY &&
+                                book.prefer_du && book.history_valid && book.du_count < DU_LIMIT;
+                    bool dual = du && book.dual_frames;            /* 双帧仅在 DU 生效：先送旧页再送新页，由控制器做差分。 */
+                    touched = true;                                /* 从这里起屏幕可能被改动，失败要作废基线。 */
+                    /* operate 五参：做什么、是否先复位重建（深睡/故障后寄存器已丢）、页句柄（不读页传 NULL）、
+                       是否用 DU 波形、双帧时旧帧页码（0 表示不写旧帧）。 */
+                    err = operate(request, result == ASLEEP || result == FAULT,
+                                  reading ? &book_file : NULL, du, dual ? next.page : 0);
+                    if(ports[EPD_CS_GPIO / 32])                    /* 片选所属端口绑定成功才拉高；板级没配 CS 时跳过。 */
+                    {
+                        int deselect = drive(EPD_CS_GPIO, 1);      /* 收尾拉高 CS，防止下一帧命令被当成上一帧数据。 */
+                        if(!err)                                   /* 前面已失败时保留首个错误，不被拉 CS 的结果覆盖。 */
+                        {
+                            err = deselect;                        /* 前面成功则把拉 CS 的失败记为本轮失败。 */
+                        }
+                    }
+                    result = err ? FAULT : (request == EPD_SLEEP ? ASLEEP : READY);   /* 失败进 FAULT 等复位，深睡成功进 ASLEEP。 */
+                    next.history_valid = reading && !err;          /* 只有翻页且成功，屏上这帧才能当下一轮 DU 的基线。 */
+                    if(reading && !err)                            /* 翻页成功后记录"实际用了什么波形、传了几帧"。 */
+                    {
+                        next.last_du   = du;                       /* 本轮是否真走了 DU，日志 last=du/gc 读它。 */
+                        next.last_dual = dual;                     /* 本轮是否真传了两帧。 */
+                        next.du_count  = du ? book.du_count + 1 : 0;   /* DU 累加、GC 清零：残影计数，到 10 强制 GC。 */
+                    }
+                }
+            }
+
+            /* 阶段 4｜本轮出错就整体回滚：丢弃候选状态、恢复成已发布状态。
+               唯一要额外处理的是"屏可能已被改过"——这时必须把旧页基线标无效，
+               否则下次 DU 会拿一份对不上的旧帧做差分，画面直接糊。 */
+            if(err)                                    /* 只有出错才回滚；成功路径的改动已在 next 上做好。 */
+            {
+                next = book;                           /* 丢弃本轮全部改动，回到上一次发布的状态。 */
+                if(touched)                            /* 已经动过屏，屏上图像可能已不是旧页。 */
+                {
+                    next.history_valid = false;        /* 作废基线，下次翻页自动退回 GC。 */
+                }
+                if(opened && fs_close(&book_file))     /* 本轮新开的句柄要关掉；关不掉说明后端仍持有它。 */
+                {
+                    /* 关不掉就保留路径，下次 CLOSE 还能再试一次。 */
+                    strcpy(next.path, pending_path);
+                }
+            }
+            sys_wake_unlock(FULL_WAKE_LOCK);           /* 无论成败都归还，否则系统再也进不了休眠。 */
+        }
+
+        /* 阶段 5｜一次性发布结果。锁内只赋值和打印，不做 IO，避免状态查询被日志拖慢。 */
+        k_mutex_lock(&status_lock, K_FOREVER);         /* 与查询、入队同一把锁。 */
+        panel_state     = result;                      /* 面板新状态，供下一次请求判断要不要先复位。 */
+        book            = next;                        /* 候选状态正式生效；出错路径里 next 已回滚成 book。 */
+        status.error    = err;                         /* 本轮错误码，0 为成功，查询命令据此判断成败。 */
+        status.total_ms = k_uptime_get_32() - queued_at;   /* 从入队到发布的总耗时，含排队，单位 ms。 */
+        status.running  = false;                       /* 清运行标志，Shell 侧据此知道本轮结束。 */
+        printk("EPD %s phase=%s err=%d image_ms=%u refresh_ms=%u busy_ms=%u\n", ...);   /* 总览：状态、卡在哪阶段、错误码、三段耗时。 */
+        if(request >= EPD_BOOK_OPEN)                   /* 只有阅读类请求才打第二行细节。 */
+        {
+            printk(...);                               /* 页码、模式、末次波形、DU 计数、基线是否有效、单双帧与各段耗时。 */
+        }
+        k_mutex_unlock(&status_lock);                  /* 放锁后回到 while 顶部，继续等下一个请求。 */
+    }
+}
+
+
+/* Zephyr 静态创建常驻 worker，3072 B 栈（含文件系统调用）、优先级 10、启动延时 0；以信号量等待任务而不占用 Shell。 */
+K_THREAD_DEFINE(epd_worker, 3072, worker, NULL, NULL, NULL, 10, 0, 0);

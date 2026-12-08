@@ -17,6 +17,21 @@ target_sources(app PRIVATE system_fcc_entry.c)
 # Shell 命令表归入 system_app_shell.c.obj；其中的 CONFIG_SHELL、板级 CONFIG_SPI_2 和 CONFIG_FILE_SYSTEM 再决定是否登记 spi2ram。
 target_sources(app PRIVATE system_app_shell.c)
 
+# 仅 EPD 诊断构建引入驱动与 Shell。
+if(CONFIG_EPD_SE0390NQZ02)
+
+  # 图库 .bin 是离线生成的 540×800 1 bpp 列序数据。构建时转为 C include，作为只读数组内置。
+  set(epd_packed_dir "${APPLICATION_SOURCE_DIR}/../../../docs/20261207_墨水屏/二次元图库/packed")
+  foreach(picture IN ITEMS moon cat train)
+    generate_inc_file_for_target(app "${epd_packed_dir}/${picture}.bin"
+      "${CMAKE_CURRENT_BINARY_DIR}/epd_${picture}.inc")
+  endforeach()
+
+  # 生成的 epd_*.inc 位于当前二进制目录，给编译器添加其搜索路径。
+  target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_sources(app PRIVATE epd_se0390nqz02.c epd_se0390nqz02_shell.c)
+endif()
+
 # File-backed P4 uploads can be built independently of the embedded test recording.
 if(P4_LOCAL_UPLOAD OR P4_BUNDLE_DIR)
   target_sources(app PRIVATE p4_json.c p4_upload.c)

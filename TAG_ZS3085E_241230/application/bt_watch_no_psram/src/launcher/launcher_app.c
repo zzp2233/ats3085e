@@ -276,7 +276,10 @@ static void _launcher_app_exit(void)
 #endif
 	_music_player_exit();
 
+/* 仅原 UI 构建清理页面栈。无 UI 诊断仍执行音乐和应用线程收尾。 */
+#ifdef CONFIG_UI_MANAGER
 	app_ui_stack_clean(false);
+#endif
 
 	app_manager_thread_exit(APP_ID_LAUNCHER);
 }
@@ -295,14 +298,15 @@ static void _launcher_app_early_suspend(void)
 #endif
 #endif
 
-#ifndef CONFIG_SIMULATOR
+/* 真实板且存在 UI 管理器时才能进入旧屏 AOD 视图。无 UI 构建跳过这段，避免调用未链接的视图入口。 */
+#if defined(CONFIG_UI_MANAGER) && !defined(CONFIG_SIMULATOR)
 	if (soc_get_aod_mode()) {
 		SYS_LOG_INF("AOD enter\n");
 
 		if (!aod_clock_ui_enter())
 			app->in_aod_view = 1;
 	}
-#endif /* CONFIG_SIMULATOR */
+#endif
 
 	SYS_LOG_INF("launcher early-suspend\n");
 }
@@ -311,14 +315,15 @@ static void _launcher_app_late_resume(void)
 {
 	launcher_app_t *app = launcher_app_get();
 
-#ifndef CONFIG_SIMULATOR
+/* 与 early_suspend 的 AOD 条件配对，仅在已进入旧显示视图时退出。 */
+#if defined(CONFIG_UI_MANAGER) && !defined(CONFIG_SIMULATOR)
 	if (app->in_aod_view) {
 		aod_clock_ui_exit();
 		app->in_aod_view = 0;
 
 		SYS_LOG_INF("AOD exit\n");
 	}
-#endif /* CONFIG_SIMULATOR */
+#endif
 
 	app->suspended = 0;
 

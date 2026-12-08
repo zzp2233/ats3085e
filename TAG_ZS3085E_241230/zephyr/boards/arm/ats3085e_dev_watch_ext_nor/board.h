@@ -245,7 +245,8 @@ extern void board_set_ntc_pinmux_info(bool enable, bool use_as_ntc);
     int board_extern_pa_ctl(u8_t pa_class, bool is_on);
 #endif
 
-#ifdef CONFIG_PANEL
+/* CONFIG_PANEL 在 board_cfg.h 中始终有定义。必须按值判断，EPD 构建为 0 时不暴露原 LCD PM 接口。 */
+#if IS_ENABLED(CONFIG_PANEL)
 
     /**
      * @brief                 分阶段把 LCD 信号设为高阻并备份需恢复的引脚。

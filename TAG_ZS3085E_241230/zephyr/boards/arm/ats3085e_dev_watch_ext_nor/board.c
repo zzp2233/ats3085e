@@ -405,6 +405,24 @@ static int board_early_init(const struct device *arg)
 
     /* 恢复或初始化 LCD 总线及电源引脚。 */
     acts_pinmux_setup_pins(board_lcd_pin_config, ARRAY_SIZE(board_lcd_pin_config));
+#elif defined(CONFIG_EPD_SE0390NQZ02)
+    /* 释放 Bootloader 遗留的 LCD 复用，等 epd init 再由 GPIO 驱动配置六线。
+     * 依据 A：CONFIG_GPIO_HIGHZ=0x1000，GPION_CTL(n) 选择引脚控制字，
+     * 清除 GPIO_CTL_GPIO_OUTEN(bit6) 和 GPIO_CTL_GPIO_INEN(bit7)，避免开机误发命令。 */
+    const uint8_t lcd_bus[] = { EPD_SDI_GPIO, EPD_CLK_GPIO, EPD_CS_GPIO,
+                                EPD_DC_GPIO, EPD_RST_GPIO, EPD_BUSY_GPIO };
+    for(size_t i = 0; i < ARRAY_SIZE(lcd_bus); i++)
+    {
+        sys_write32(CONFIG_GPIO_HIGHZ, GPION_CTL(lcd_bus[i]));
+    }
+#if !IS_ENABLED(CONFIG_UART_1)
+    /* 旧 LCD_D2/D3 当前未接入 EPD。UART1 未启用时才置高阻，保留串口复用。 */
+    sys_write32(CONFIG_GPIO_HIGHZ, GPION_CTL(16));
+    sys_write32(CONFIG_GPIO_HIGHZ, GPION_CTL(17));
+#endif
+
+    /* 原屏 PANEL_POWER1 高有效（board.h 的 CONFIG_PANEL_POWER1_GPIO），拉低关闭原屏供电。 */
+    soc_gpio_output(21, 0);
 #endif
 
 #ifdef CONFIG_RTT_CONSOLE

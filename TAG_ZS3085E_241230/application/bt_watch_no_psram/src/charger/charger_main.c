@@ -95,7 +95,11 @@ int charger_mode_check(void)
 #endif
 
     charger_resume();
+
+/* 无 UI 的墨水屏诊断构建保留充电状态与定时器，只跳过充电界面的创建。 */
+#ifdef CONFIG_UI_MANAGER
 	charger_view_init();
+#endif
 	thread_timer_init(&charger_timer, charger_timer_handle, NULL);
 	thread_timer_start(&charger_timer, CHARGER_TIMER_PERIOD, CHARGER_TIMER_PERIOD);
 	
@@ -134,7 +138,11 @@ int charger_mode_check(void)
 	}
 
 	thread_timer_stop(&charger_timer);
+
+/* 仅 UI 构建释放前面创建的充电视图，与 charger_view_init() 的编译条件配对。 */
+#ifdef CONFIG_UI_MANAGER
 	charger_view_deinit();
+#endif
 
 #ifdef CONFIG_SYS_WAKELOCK
 	sys_wake_lock(FULL_WAKE_LOCK);

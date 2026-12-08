@@ -126,7 +126,24 @@
 #define CONFIG_AUDIO_SPDIFTX_0                  0    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_AUDIO_SPDIFTX_0_NAME         "SPDIFTX_0"
 
-#define CONFIG_PANEL							1    /* 对应板级设备开关：1配置该实例，0不启用。 */
+#ifdef CONFIG_EPD_SE0390NQZ02
+    /* EPD 诊断独占旧显示接口。关闭原 LCD/触摸实例，使它们不再接管引脚。 */
+#define CONFIG_PANEL 0
+#define CONFIG_TPKEY 0
+
+    /* DVB V1.1 显示排针，数值为芯片绝对 GPIO 编号，使用 raw 物理电平。
+     * 依据 A：《20261207_EPD移植方案审核意见》接线表；LCD 丝印是原复用名。 */
+#define EPD_SDI_GPIO   14    /* 针 9，LCD_D0，串行数据输出。 */
+#define EPD_CLK_GPIO   34    /* 针 5，LCD_WR，串行时钟输出。 */
+#define EPD_CS_GPIO    30    /* 针 4，LCD_CS，片选低有效。 */
+#define EPD_DC_GPIO    15    /* 针 8，LCD_D1，低命令、高数据。 */
+#define EPD_RST_GPIO   32    /* 针 1，LCD_RS 接 RST_N，低复位。 */
+#define EPD_BUSY_GPIO  35    /* 针 3，LCD_TE，输入低为忙。 */
+#else
+    /* 原显示构建继续启用面板和触摸。 */
+#define CONFIG_PANEL 1
+#define CONFIG_TPKEY 1
+#endif
 #define CONFIG_LCD_DISPLAY_DEV_NAME			"lcd_panel"
 
 #define CONFIG_DISPLAY_ENGINE_DEV				1    /* 对应板级设备开关：1配置该实例，0不启用。 */
@@ -153,7 +170,6 @@
 #define CONFIG_ONOFFKEY                         1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_INPUT_DEV_ACTS_ONOFF_KEY_NAME "onoffkey"
 
-#define CONFIG_TPKEY							1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_TPKEY_DEV_NAME				 "tpkey"
 
 #define CONFIG_ACTS_BATTERY						1    /* 对应板级设备开关：1配置该实例，0不启用。 */

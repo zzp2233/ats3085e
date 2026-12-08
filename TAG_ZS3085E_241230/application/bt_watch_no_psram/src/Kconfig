@@ -25,6 +25,36 @@ menuconfig BT_MAIN_APP
 	This option enable or disable btbox main app
 
 if BT_MAIN_APP
+
+# DVB 显示排针 GPIO 模拟 SPI 的墨水屏诊断，需要 GPIO、Shell 和唤醒锁，同时排除原显示/触摸/UI 栈。
+menuconfig EPD_SE0390NQZ02
+	bool "SE0390NQZ02 diagnostic panel on the DVB display header"
+	depends on BOARD_ATS3085E_DEV_WATCH_EXT_NOR && GPIO && SHELL && SYS_WAKELOCK
+	depends on !DISPLAY_CONTROLLER && !INPUT_DEV_ACTS_TP_KEY && !INPUT_POINTER
+	depends on !UI_MANAGER && !UI_SERVICE && !LVGL
+	help
+	  Use epd_se0390nqz02.conf for the headless UART shell build.
+
+if EPD_SE0390NQZ02
+
+# 逐字节片选用于对照波形，默认按整段传输保持 CS 低。
+config EPD_SE0390NQZ02_BYTE_CS
+	bool "Release chip select after each byte for waveform comparison"
+
+# AUTO 后等待 BUSY# 拉低的预算（ms），用于独立确认刷新确实开始。
+config EPD_SE0390NQZ02_BUSY_ASSERT_MS
+	int "Time allowed for BUSY# to assert after refresh (ms)"
+	range 1 5000
+	default 200
+
+# BUSY# 恢复高电平的预算（ms），用于复位、空闲和刷新完成的有界等待。
+config EPD_SE0390NQZ02_BUSY_READY_MS
+	int "Time allowed for BUSY# to release (ms)"
+	range 1 60000
+	default 5000
+
+endif
+
 # 从下列 I²S、DAC 两种输出策略中选一项。depends on 约束可用条件，select 在当前选项启用时选入目标。
 choice
 	prompt "audio policy for output channel"
