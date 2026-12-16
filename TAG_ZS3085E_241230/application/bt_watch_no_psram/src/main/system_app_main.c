@@ -8,13 +8,16 @@
  * @file system_app_main.c
  * @brief 手表主线程的启动与消息分派。Zephyr 在内核和板级设备初始化后进入 main()，模拟器使用 bt_watch_main()。
  */
-#include <app_manager.h>         /* 声明应用登记、查询前台应用及退出接口。 */
-#include <mem_manager.h>         /* 声明启动时使用的内存管理器接口。 */
-#include <msg_manager.h>         /* 提供 app_msg、消息收取和异步投递接口。 */
-#include <thread_timer.h>        /* 提供当前线程的下一次定时器期限和到期处理入口。 */
-#include <sys_event.h>           /* 定义系统事件编号及通知接口。 */
-#include "app_switch.h"          /* 声明按目标名称与切换模式选择应用的接口。 */
-#include "system_app.h"          /* 声明本应用的启动模式、输入处理和电源管理等入口。 */
+#include <app_manager.h>     /* 声明应用登记、查询前台应用及退出接口。 */
+#include <mem_manager.h>     /* 声明启动时使用的内存管理器接口。 */
+#include <msg_manager.h>     /* 提供 app_msg、消息收取和异步投递接口。 */
+#include <thread_timer.h>    /* 提供当前线程的下一次定时器期限和到期处理入口。 */
+#include <sys_event.h>       /* 定义系统事件编号及通知接口。 */
+#include "app_switch.h"      /* 声明按目标名称与切换模式选择应用的接口。 */
+#include "system_app.h"      /* 声明本应用的启动模式、输入处理和电源管理等入口。 */
+#ifdef CONFIG_EPD_SE0390NQZ02
+#include "epd_se0390nqz02.h"    /* 提供系统就绪后异步请求显示书架的接口。 */
+#endif    /* 结束 EPD 启动入口所需的包含分支。 */
 #include "app_ui.h"              /* 声明应用界面和界面栈操作。 */
 #include <stream.h>              /* 引入框架的流对象接口。 */
 #include <property_manager.h>    /* 引入系统属性访问接口。 */
@@ -621,6 +624,10 @@ int main(void)
 
     /* 阶段 5｜发布系统就绪。system_ready 后再启动所选 OTA、trace 和射频诊断。工具与调试共享 UART0 时会关闭该口 trace DMA。 */
     system_ready();
+#ifdef CONFIG_EPD_SE0390NQZ02
+    /* USB 读卡器的阻塞流程已经返回，本地文件系统重新访问 NOR 后再显示书架。 */
+    epd_ui_submit(EPD_UI_SHELF);    /* 将首个书架绘制请求交给 EPD worker，启动流程继续处理后续模块。 */
+#endif
 
 #ifdef CONFIG_OTA_BACKEND_SDCARD
     ota_app_init_sdcard();               /* SD 卡 OTA 构建在此建立本地升级后端。 */

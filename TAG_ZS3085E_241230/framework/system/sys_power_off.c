@@ -43,8 +43,20 @@
 #ifndef CONFIG_SIMULATOR
 #include <soc.h>
 #endif
+#ifdef CONFIG_EPD_SE0390NQZ02    /* 只在墨水屏构建接入其保存入口。 */
+extern int epd_reader_shutdown(void);    /* 关机/重启之前等待 EPD worker 完成保存，返回错误供当前流程记录。 */
+#endif
+
 void system_power_off(void)
 {
+#ifdef CONFIG_EPD_SE0390NQZ02
+    /* 在关机锁定输入和回收系统资源之前排空阅读请求并保存进度，最长等待由 epd_reader_shutdown() 限制。 */
+    int reader_error = epd_reader_shutdown();                                        /* reader_error 保存限时收尾结果，0 表示可以直接进入关机。 */
+    if(reader_error)                                                                 /* 保存或等待失败时记录具体结果，电源流程仍继续。 */
+    {
+        printk("Reader save before power transition failed: %d\n", reader_error);    /* 输出阅读器收尾错误，供定位未保存的原因。 */
+    }
+#endif
 #ifdef CONFIG_INPUT_MANAGER
 	input_manager_lock();
 #endif
@@ -79,7 +91,7 @@ void system_power_off(void)
 		SYS_LOG_DBG("poweroff");
 		power_manager_set_before_poweroff();
 		sys_pm_poweroff();
-	} else {	
+	} else {
 		SYS_LOG_DBG("reboot");
 		sys_pm_reboot(REBOOT_TYPE_GOTO_SYSTEM | REBOOT_REASON_NORMAL);
 	}
@@ -88,6 +100,14 @@ void system_power_off(void)
 
 void system_power_reboot(int reason)
 {
+#ifdef CONFIG_EPD_SE0390NQZ02
+    /* 在重启流程清理系统前保存最后显示的位置；错误仅影响本次阅读进度的持久化。 */
+    int reader_error = epd_reader_shutdown();                                        /* reader_error 保存重启前阅读器收尾结果。 */
+    if(reader_error)                                                                 /* 非零时记录收尾失败，随后继续原重启路径。 */
+    {
+        printk("Reader save before power transition failed: %d\n", reader_error);    /* 打印关机/重启共用的阅读进度错误日志。 */
+    }
+#endif
 #if 0
 #ifndef CONFIG_SIMULATOR
 	u32_t bat_vol_saved = power_manager_get_battery_vol()/1000;
@@ -126,7 +146,6 @@ void system_power_reboot(int reason)
 #ifndef CONFIG_SIMULATOR
 	sys_pm_reboot(reason);
 #endif
-
 }
 
 void system_power_get_reboot_reason(uint16_t *reboot_type, uint8_t *reason)

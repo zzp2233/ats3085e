@@ -13,6 +13,12 @@
  * 依据 A：SE0390NQZ02小说阅读与DU翻页执行方案、EPD3_V1_3_READER_ABA_RESULT。
  * 依据 B：原厂 3.9_SE0390NQZ02_UC8279d 540x800.c 的方向 2 初始化、LUTGC()、LUTDU() 和 EPD_sleep()。
  */
+#include "epd_shelf.h"          /* 提供书目解析、内容校验和双槽进度保存。 */
+#include "epd_txt_page.h"       /* 提供静态 TXT 候选帧和单页排版。 */
+#include "epd_reflow.h"         /* 提供长 TXT 页缓存、重排与诊断。 */
+#include "epd_reader_ui.h"      /* 提供按键对应的候选视图和操作。 */
+#include <sys_manager.h>        /* 提供快速待机的申请与清理。 */
+#include <stdlib.h>             /* 提供已校验十进制参数的转换。 */
 #include <errno.h>              /* 提供 GPIO、校验和读页失败时向 Shell 上报的 errno 值。 */
 #include <string.h>             /* 提供路径比较、路径复制和点阵填充接口。 */
 #include <kernel.h>             /* 提供线程、信号量、互斥锁与计时接口。 */
@@ -39,9 +45,11 @@
 static const uint8_t epd_moon[] = {
 #include "epd_moon.inc"     /* 由 CMake 从月下信使点阵生成有效区字节。 */
 };
+
 static const uint8_t epd_cat[] = {
 #include "epd_cat.inc"      /* 由 CMake 从鲷鱼烧小猫点阵生成有效区字节。 */
 };
+
 static const uint8_t epd_train[] = {
 #include "epd_train.inc"    /* 由 CMake 从暮色电车点阵生成有效区字节。 */
 };
@@ -102,15 +110,16 @@ static struct gpio_callback busy_callback;    /* busy_callback 存放注册到 G
 static bool callback_added;                   /* callback_added 初始为 false；注册成功后置位，避免重复插入同一节点。 */
 
 /* BUSY 下降沿用信号量通知，发生时刻单独经原子变量从中断交给 worker。 */
-static atomic_t busy_asserted_at;             /* busy_asserted_at 由 ISR 写入下降沿的 uptime 低 32 位，单位 ms。 */
-static K_SEM_DEFINE(busy_falling, 0, 1);      /* busy_falling 初始为 0，最大为 1，每次 AUTO 单独观察一次下降沿。 */
+static atomic_t busy_asserted_at;           /* busy_asserted_at 由 ISR 写入下降沿的 uptime 低 32 位，单位 ms。 */
+static K_SEM_DEFINE(busy_falling, 0, 1);    /* busy_falling 初始为 0，最大为 1，每次 AUTO 单独观察一次下降沿。 */
 
 /* 请求槽和对外快照共用一个临界区，接纳检查与状态发布由同一把锁串行化。 */
-static K_SEM_DEFINE(request_pending, 0, 1);                                         /* request_pending 初始为 0，最大为 1，发布单条请求后唤醒 worker。 */
-static K_MUTEX_DEFINE(status_lock);                                                 /* status_lock 同时保护入队参数和对外状态。 */
+static K_SEM_DEFINE(request_pending, 0, 1);    /* request_pending 初始为 0，最大为 1，发布单条请求后唤醒 worker。 */
+static K_MUTEX_DEFINE(status_lock);            /* status_lock 同时保护入队参数和对外状态。 */
 
 /* COLD 尚未初始化，READY 可发新操作，ASLEEP 为深睡，FAULT 须复位重建；有效阅读请求自动恢复。 */
 enum panel_state { COLD, READY, ASLEEP, FAULT };
+
 static enum panel_state panel_state = COLD;                                         /* panel_state 初始为 COLD，未发面板初始化。 */
 static const char *const state_names[] = { "cold", "ready", "asleep", "fault" };    /* state_names 按 panel_state 枚举顺序提供静态日志文本。 */
 static enum epd_request pending;                                                    /* pending 保存已接纳的操作，worker 依据 request_pending 消费。 */
@@ -118,7 +127,10 @@ static struct epd_status status = { .phase = "idle" };                          
 static struct epd_reader_status book;                                               /* book 初始全零，尚无已发布书籍或页码。 */
 static char pending_path[EPD_BOOK_PATH_SIZE];                                       /* pending_path 保存路径副本，Shell 回调返回后仍有效。 */
 static uint32_t queued_at;                                                          /* queued_at 保存入队 uptime 低 32 位，单位 ms。 */
-static struct fs_file_t book_file;                                                  /* book_file 由 worker 独占，文件系统通过该句柄维护读游标。 */
+static bool shutting_down;                                                          /* 关机或重启开始后在状态锁内置位，停止接受常规请求。 */
+static struct reader_view_state view;                                               /* 当前已提交的阅读界面，worker 在刷新成功后替换。 */
+static atomic_t standby_armed;                                                      /* UI 主动请求快速待机后置 1，唤醒回调或重绘通过原子操作清除。 */
+static K_SEM_DEFINE(shutdown_done, 0, 1);                                           /* 关机专用请求发布完成后给出一次通知，初值为 0。 */
 
 /**
  * @brief          在同一把锁内取得阅读和面板快照。
@@ -163,71 +175,182 @@ void epd_get_status(struct epd_status *out)
  */
 static int enqueue(enum epd_request request, const char *path)
 {
-    int err = 0;                                                               /* err 默认表示已接纳，以下拒绝条件将它替换成各自的错误码。 */
+    int err = 0;                                                                  /* err 默认表示已接纳，以下拒绝条件将它替换成各自的错误码。 */
 
-    /* 阶段 1｜校验请求与面板状态。检查枚举和单槽占用，再按电源状态决定是否允许操作。
-     * 下面 -EACCES 分支按顺序校验：① 会访问面板的枚举范围；② 排除显式 INIT；③ COLD，或 FAULT 且不是读页。
+    /* 阶段 1｜校验请求与面板状态。枚举、在途标志和关机屏障都通过后才检查初始化前提。
+     * 对 -EACCES 分支依次检查：① 操作属于早期面板枚举、书架打开/恢复、正文排版、命中跳转或单页 TXT；② 不是显式 INIT；③ 面板为 COLD，或为 FAULT 且属于早期面板枚举。
      */
-    k_mutex_lock(&status_lock, K_FOREVER);                                     /* 持有 status_lock，令状态校验和发布请求成为一个临界区。 */
+    k_mutex_lock(&status_lock, K_FOREVER);                                        /* 持有 status_lock，令状态校验和发布请求成为一个临界区。 */
 
-    if(request < EPD_INIT || request >= EPD_REQUEST_COUNT)                     /* 枚举小于首个操作 EPD_INIT 或达到上界 EPD_REQUEST_COUNT 时拒绝。 */
+    if(request < EPD_INIT || request >= EPD_REQUEST_COUNT)                        /* 枚举小于首个操作 EPD_INIT 或达到上界 EPD_REQUEST_COUNT 时拒绝。 */
     {
-        err = -EINVAL;                                                         /* 禁止未定义的枚举进入 worker。 */
+        err = -EINVAL;                                                            /* 禁止未定义的枚举进入 worker。 */
     }
-    else if(status.running)                                                    /* running 覆盖已排队至执行结束；为 true 时不得替换 pending 或路径。 */
+    else if(status.running || shutting_down)                                      /* 请求正在运行或关机收尾已开始时拒绝新的排队操作。 */
     {
-        err = -EBUSY;                                                          /* 通知调用方当前请求仍在途。 */
+        err = -EBUSY;                                                             /* 保留现有单槽请求，关机线程可继续排空和保存。 */
     }
-    else if(request < EPD_BOOK_CLOSE && request != EPD_INIT &&
+    else if((request < EPD_BOOK_CLOSE || request == EPD_SHELF_OPEN || request == EPD_SHELF_RESUME ||
+             (request >= EPD_FLOW_OPEN && request <= EPD_FLOW_RESUME) ||
+             request == EPD_FLOW_HIT || request == EPD_TXT_PAGE) && request != EPD_INIT &&
             (panel_state == COLD || (panel_state == FAULT && request < EPD_BOOK_OPEN)))
     {
-        err = -EACCES;                                                         /* 请求不满足初始化前提；FAULT 中的读页请求仍可由 worker 复位恢复。 */
+        err = -EACCES;                                                            /* 面板尚未满足上述请求的初始化条件，返回给提交方。 */
     }
-    else if(request == EPD_SLEEP && panel_state == ASLEEP)                     /* 仅当请求为 SLEEP 且面板已是 ASLEEP 时拒绝重复深睡。 */
+    else if(request == EPD_SLEEP && panel_state == ASLEEP)                        /* 仅当请求为 SLEEP 且面板已是 ASLEEP 时拒绝重复深睡。 */
     {
-        err = -EALREADY;                                                       /* 面板已深睡，维持当前状态。 */
+        err = -EALREADY;                                                          /* 面板已深睡，维持当前状态。 */
     }
-    else                                                                       /* 请求通过全部校验，继续发布至待处理槽位。 */
+    else                                                                          /* 请求通过全部校验，继续发布至待处理槽位。 */
     {
         /* 阶段 2｜发布已接纳请求。把参数和 queued 状态写入单槽后通知 worker，防止线程看到半条请求。 */
-        if(path)                                                               /* 只有打开请求提供路径；无路径的请求跳过复制。 */
+        if(path)                                                                  /* 打开、书架序号或 TXT 专用入口可带参数；无参数时跳过复制。 */
         {
-            strcpy(pending_path, path);                                        /* 复制经 epd_reader_open() 验长的路径，切断与 Shell 参数缓冲的生命周期关联。 */
+            strcpy(pending_path, path);                                           /* 在锁内复制经入口校验的字符串，worker 在本轮结束前可以使用它。 */
         }
 
-        pending = request;                                                     /* pending 保存本轮操作码，唤醒后由 worker 取走。 */
-        queued_at = k_uptime_get_32();                                         /* queued_at 记录入队毫秒时间，worker 用于计算总耗时。 */
-        status = (struct epd_status){ .phase = "queued", .running = true };    /* phase 标记 queued，running 锁住本轮槽位，其余字段清零以开始本轮计时。 */
+        pending   = request;                                                      /* pending 保存本轮操作码，唤醒后由 worker 取走。 */
+        queued_at = k_uptime_get_32();                                            /* queued_at 记录入队毫秒时间，worker 用于计算总耗时。 */
+        status    = (struct epd_status){ .phase = "queued", .running = true };    /* phase 标记 queued，running 锁住本轮槽位，其余字段清零以开始本轮计时。 */
 
-        k_sem_give(&request_pending);                                          /* 在参数全部写好后释放信号量；worker 拿到状态锁后才读取。 */
+        k_sem_give(&request_pending);                                             /* 在参数全部写好后释放信号量；worker 拿到状态锁后才读取。 */
     }
 
-    k_mutex_unlock(&status_lock);                                              /* 一并结束校验或提交的临界区，允许 worker 或查询方取状态。 */
-    return err;                                                                /* 返回请求接纳结果；被拒绝的请求未修改槽位，也未唤醒 worker。 */
+    k_mutex_unlock(&status_lock);                                                 /* 一并结束校验或提交的临界区，允许 worker 或查询方取状态。 */
+    return err;                                                                   /* 返回请求接纳结果；被拒绝的请求未修改槽位，也未唤醒 worker。 */
 }
 
 /**
- * @brief            将无需路径的操作交给 worker。
- * @param   request  [输入] 有效 epd_request，打开书籍使用 epd_reader_open()。
- * @retval           0 已排队，-EINVAL 请求无效，-EBUSY 有请求在途。
- *                   -EACCES 须先初始化，-EALREADY 已深睡。
- * @note             入队成功后查看 epd status 或 epd reader status 确认执行结果。
+ * @brief       校验并入队阅读器界面事件。
+ * @param   op  [输入] EPD_UI_SHELF 至 EPD_UI_STANDBY 的事件枚举。
+ * @retval      0 已排队，-EINVAL 事件无效，-EBUSY 操作在途或待机握手阻止按键；其余沿用 enqueue()。
+ */
+int epd_ui_submit(enum epd_request op)
+{
+    /* 校验 UI 枚举与待机握手，非法动作或待机期间按键直接返回，不会占用单槽。 */
+    /* 只接受 UI 枚举闭区间；其他请求须使用对应的提交入口。 */
+    if(op < EPD_UI_SHELF || op > EPD_UI_STANDBY)
+    {
+        return -EINVAL;
+    }
+
+    /* 已准备待机时忽略短按或长按产生的移动、确认事件。 */
+    if(atomic_get(&standby_armed) && (op == EPD_UI_MOVE || op == EPD_UI_SELECT))
+    {
+        return -EBUSY;
+    }
+
+    return enqueue(op, NULL);    /* UI 请求无需路径，经共享单槽校验后立即返回接纳结果。 */
+}
+
+/**
+ * @brief           响应阅读器主动待机后的唤醒并请求重绘。
+ * @param   source  [输入] sys_s3_wksrc_get() 返回的唤醒源。
+ * @retval          无
+ * @note            从系统 S3 返回路径调用，重绘结果由 worker 发布。
+ */
+void epd_ui_woke(unsigned source)
+{
+    /* 消费 UI 的 S3 唤醒通知。依据 A：sys_standby 的 S3 返回路径；首次匹配请求后提交正文重绘，失败值写入日志。 */
+    if(atomic_cas(&standby_armed, 1, 0))                                             /* 只响应本阅读器已经准备的待机；比较交换保证事件只消费一次。 */
+    {
+        system_clear_fast_standby();                                                 /* 清除快速待机请求，使系统退出本轮快速待机策略。 */
+        int err = epd_ui_submit(EPD_UI_REDRAW);                                      /* err 保存恢复正文重绘的接纳结果，非零时本轮没有入队。 */
+        printk("EPD standby resumed source=%u redraw_enqueue=%d\n", source, err);    /* 输出实际唤醒源和重绘是否入队。 */
+    }
+}
+
+/**
+ * @brief        校验并入队长 TXT 操作。
+ * @param   op   [输入] 长 TXT 命令。
+ * @param   arg  [输入] 可空的 NUL 结束参数，入队时复制。
+ * @retval       0 已排队，-EINVAL 参数或操作不合法，-E2BIG 文本过长，其余沿用 enqueue()。
+ */
+int epd_flow_submit(enum epd_request op, const char *arg)
+{
+    /* 校验并复制 TXT 命令参数。字符串交给诊断处理，数值供排版解释，拒绝时不唤醒 worker。 */
+    /* 拒绝超出 TXT 命令范围的枚举。 */
+    if(op < EPD_FLOW_OPEN || op > EPD_FLOW_FAULT)
+    {
+        return -EINVAL;
+    }
+
+    if(op == EPD_FLOW_FIND || op == EPD_FLOW_FAULT)    /* 搜索和故障指令用字符串，其余命令走十进制参数校验。 */
+    {
+        /* 参数容量包含终止符，过长会覆盖待处理区，因此拒绝。 */
+        if(arg && strlen(arg) >= sizeof(pending_path))
+        {
+            return -E2BIG;
+        }
+
+        return enqueue(op, arg ? arg : "");            /* 将搜索词或夹具名交给 worker，未传参数时传空串。 */
+    }
+
+    if(arg)                                            /* 可选数值存在时检查十进制格式；缺省值在下方统一补 0。 */
+    {
+        size_t n = strlen(arg);                        /* n 是参数长度，不含 NUL。 */
+
+        /* 数字串限定在 1～3 字节，其他长度直接拒绝。 */
+        if(!n || n > 3)
+        {
+            return -EINVAL;
+        }
+
+        for(size_t i = 0; i < n; ++i)                  /* 遍历所有字符，确保 atoi() 不会静默接受混入字符。 */
+        {
+            /* 任何字符低于 0 或高于 9 都按参数无效上报。 */
+            if(arg[i] < '0' || arg[i] > '9')
+            {
+                return -EINVAL;
+            }
+        }
+    }
+
+    return enqueue(op, arg ? arg : "0");               /* 数值参数由 worker 解释，省略时保存字符串 0。 */
+}
+
+/**
+ * @brief            通过通用入口入队无需专用参数的请求。
+ * @param   request  [输入] 待执行操作。
+ * @retval           0 已排队，-EINVAL 请求入口不匹配，其他拒绝码沿用 enqueue()。
  */
 int epd_submit(enum epd_request request)
 {
-    /* 从无路径入口分派公共请求，防止 OPEN 在缺少文件名时进入读页流程。 */
-    return request == EPD_BOOK_OPEN ? -EINVAL : enqueue(request, NULL);    /* OPEN 缺路径时返回 -EINVAL；其余用 NULL 路径交给 enqueue() 校验并接纳。 */
+    /* 通用入口只接收不需专用解析的操作；路径打开、书架序号、关机及 TXT/UI 请求须经各自入口。 */
+    return (request == EPD_BOOK_OPEN || request == EPD_SHELF_OPEN || request == EPD_SHUTDOWN_CLOSE || request >= EPD_FLOW_OPEN) ? -EINVAL : enqueue(request, NULL);    /* 专用路径、书架打开、关机或 TXT/UI 请求留给各自入口，其余经共享单槽接纳。 */
 }
 
 /**
- * @brief         检查 NOR 书籍路径并将打开请求交给 worker。
- * @param   path  [输入] 以空字符终止的 /NOR:/ 路径，含文件名，入队时复制。
- * @retval        0 表示已排队，-EINVAL 表示路径无效，-ENAMETOOLONG 表示路径太长；其他接纳错误见 epd_submit()。
- * @note          文件检查、打开和以 GC 显示第一页由 worker 执行。换成另一条路径前先关闭当前书。
+ * @brief         受理书架序号或 NOR 路径的阅读请求。
+ * @param   path  [输入] 非空且以 NUL 结束的十进制书架序号或 /NOR:/ 路径。
+ * @retval        0 已排队，-EINVAL 格式无效，-ERANGE 序号或长度超界，-ENAMETOOLONG 路径过长；其余沿用 enqueue()。
  */
 int epd_reader_open(const char *path)
 {
-    /* 检查输入是否指向 NOR 挂载点中的文件；文件类型和可读性由 worker 验证。 */
+    /* 识别书架序号。数字路径走书单校验，其余输入使用下方既有 NOR 路径约定。 */
+    if(path && *path >= '0' && *path <= '9')               /* 指针有效且首字节是十进制数字时按书架序号解析。 */
+    {
+        unsigned value = 0;                                /* value 从 0 累加十进制序号。 */
+        for(const char *p = path; *p; ++p)                 /* p 遍历 NUL 结束的序号字符串。 */
+        {
+            /* 非数字或先前数值已超过书架上限时拒绝继续累加。 */
+            if(*p < '0' || *p > '9' || value > SHELF_LIMIT)
+            {
+                return -EINVAL;
+            }
+
+            value = value * 10 + (*p - '0');               /* 将当前十进制数位并入序号。 */
+        }
+
+        /* 0、超过 SHELF_LIMIT 的序号或装不下路径缓冲的输入均拒绝。 */
+        if(!value || value > SHELF_LIMIT || strlen(path) >= sizeof(pending_path))
+        {
+            return -ERANGE;
+        }
+
+        return enqueue(EPD_SHELF_OPEN, path);              /* 合法序号交给 worker 解析实际书目和续读页。 */
+    }
+
     if(!path || strncmp(path, "/NOR:/", 6) || !path[6])    /* 路径须非空、以 6 字节的 /NOR:/ 开头且前缀后有文件名，否则立即拒绝。 */
     {
         return -EINVAL;                                    /* 路径参数无效，未写入待处理缓冲。 */
@@ -508,6 +631,7 @@ static void fill_column(enum epd_request pattern, unsigned int x, uint8_t *colum
 {
     /* 映射内置图源。未指定的请求项由 C 初始化为 NULL，落入对应的测试图案路径。 */
     static const uint8_t *const picture[EPD_REQUEST_COUNT] = {
+        [EPD_TXT_PAGE] = epd_txt_frame,                                                         /* UI、单页 TXT 和长文共用 worker 绘制的列序候选帧。 */
         [EPD_MOON] = epd_moon, [EPD_CAT] = epd_cat, [EPD_TRAIN] = epd_train,                    /* 三个图库请求分别选择对应的只读点阵首地址。 */
     };
 
@@ -816,248 +940,543 @@ static int operate(enum epd_request request, bool reset_first, struct fs_file_t 
     /* 提交显示。AUTO 只在所有要求的帧都成功写入后发送，缺帧时保留错误并由 worker 处理。 */
     phase("write-image");                                                        /* 发布 write-image，开始写目标页或内置图案。 */
     err = send_frame(0x13, request, file);                                       /* 将目标内容写到 0x13；err 非零时不触发 AUTO。 */
+
+    /* 归还本次 BIN 文件后才触发刷新。依据 A：fatfs_close() 归还 FIL；关闭失败时保留首错并跳过 AUTO。 */
+    if(file)                                                                     /* 文件存在时先归还临时点阵句柄，随后才可能触发 AUTO。 */
+    {
+        int close_err = fs_close(file);                                          /* close_err 保存后端关闭结果，独立于上面的发图错误。 */
+        fs_file_t_init(file);                                                    /* FatFs 关闭路径已归还 FIL；清空前端对象避免 worker 重复关闭。 */
+
+        /* 帧写入成功且关闭返回非零时记录关闭错误，AUTO 因整轮有错而跳过。 */
+        if(!err && close_err)
+        {
+            phase("reader-close-file");
+            err = close_err;
+        }
+    }
     return err ? err : refresh();                                                /* 所需帧均写完才调用 refresh() 发送一次 AUTO；保留失败阶段的错误。 */
 }
 
 /**
- * @brief            验证 NOR 文件并定位到目标页，完成前不访问面板。
- * @param   request  [输入] 打开、下一页或上一页。
- * @param   next     [输入输出] 非空；初始为已发布阅读快照，写入候选路径、页码和页数。
- * @param   opened   [输出] 非空，调用方先置 false；新开文件时置 true，worker 据此清理。
- * @retval           0 定位成功，-EBADF 未打开书，-EBUSY 须先关旧书。
- *                   -EINVAL 点阵格式错误，-ERANGE 已达首页或末页，其他负值由文件系统返回。
- * @note             阶段 1 选择书籍路径 → 2 校验文件与页界 → 3 取得只读句柄 → 4 定位目标页。
+ * @brief            准备点阵目标页并打开仅本轮持有的文件。
+ * @param   request  [输入] 打开、恢复、下一页或上一页。
+ * @param   arg      [输入] 打开时使用的路径或书架序号；恢复/翻页沿用相应状态。
+ * @param   next     [输入输出] 非空候选阅读快照。
+ * @param   file     [输入输出] 非空、已初始化的文件对象；已打开时由当前 worker 回收。
+ * @retval           0 已定位，-EBADF 无书，-ERANGE 越界，-EBUSY 须先关闭旧书，其余为格式、校验或文件系统错误。
+ * @note             阶段 1 解析候选目标 → 2 打开、校验并定位。
  */
-static int prepare_page(enum epd_request request, struct epd_reader_status *next,
-                        bool *opened)
+static int prepare_page(enum epd_request request, const char *arg,
+                        struct epd_reader_status *next, struct fs_file_t *file)
 {
-    /* 阶段 1｜选择书籍路径。沿用 worker 的请求所有权；不同路径必须先关旧书，避免丢失仍需关闭的句柄。 */
-    const bool opening = request == EPD_BOOK_OPEN;                                            /* opening 区分首开与相邻页翻页，首开随后从第 1 页显示。 */
-    const char *path   = opening ? pending_path : book.path;                                  /* path 指向入队路径副本或已公开的 book.path，worker 本轮独占使用。 */
-
-    phase("reader-file");                                                                     /* 发布 reader-file，以下文件校验不访问面板。 */
-    if(!opening && !book.page)                                                                /* 非 OPEN 且没有已成功显示页时无法计算相邻页，拒绝操作。 */
+    /* 阶段 1｜解析候选目标。书架序号、诊断路径和相邻页由不同入口获得，失败时保持屏幕原样。 */
+    bool indexed = request == EPD_SHELF_OPEN || request == EPD_SHELF_RESUME;      /* indexed 区分书架序号或恢复与直接路径/邻页操作。 */
+    int err;                                                                      /* err 承接书目查询、源文件打开、校验和定位的首个错误。 */
+    phase("reader-file");                                                         /* 发布文件准备阶段，失败可由日志定位。 */
+    if(indexed)                                                                   /* 书架打开与恢复均由 shelf_select() 解析源文件。 */
     {
-        return -EBADF;                                                                        /* 未打开可翻页的书；原有句柄与屏面保持现状。 */
-    }
+        unsigned index = request == EPD_SHELF_OPEN ? (unsigned)atoi(arg) : 0;     /* 显式打开时从已验数字串取 1 基序号，恢复时由书架定位最近书。 */
+        err = shelf_select(index, request == EPD_SHELF_RESUME, next);             /* 装载书目和保存页，不直接修改已发布会话。 */
 
-    if(opening && book.path[0] && strcmp(book.path, path))                                    /* OPEN、已有路径且新旧路径不同才拒绝替换；同路径复用句柄。 */
-    {
-        phase("close-current-book");                                                          /* 发布 close-current-book，告知调用方先执行 CLOSE。 */
-        return -EBUSY;                                                                        /* 旧文件仍由 worker 持有，本轮不释放或替换它。 */
-    }
-
-    /* 阶段 2｜校验文件与页界。依据 A：fs_stat() 只查询目录项；确保可按固定长度定位页，非法文件在打开前被拒绝。 */
-    struct fs_dirent entry;                                                                   /* entry 接收 fs_stat() 输出的目录项类型与字节长度。 */
-    int err = fs_stat(path, &entry);                                                          /* err 保存路径查询结果；成功后才能读取 entry。 */
-    if(err)                                                                                   /* 目录项不可访问时跳过长度、页界和句柄操作。 */
-    {
-        return err;                                                                           /* 原样返回 FS 查询错误，由 worker 发布结果。 */
-    }
-
-    /* 按顺序拒绝：① 类型不是常规文件；② 长度为 0；
-     * ③ 长度超过本驱动限制 INT32_MAX；④ 长度对 54,000 B 有余数。
-     */
-    if(entry.type != FS_DIR_ENTRY_FILE || !entry.size || entry.size > INT32_MAX ||
-       entry.size % PAGE_BYTES)
-    {
-        return -EINVAL;                                                                       /* 文件无法按定长页解释，本轮不刷新。 */
-    }
-
-    uint32_t pages = entry.size / PAGE_BYTES;                                                 /* pages 用文件字节数除以 PAGE_BYTES，得到总页数。 */
-    if(!opening && pages != book.pages)                                                       /* 非 OPEN 时要求总页数仍与已打开记录相同，变化则拒绝继续翻。 */
-    {
-        return -EINVAL;                                                                       /* 页数变化视为文件格式不符，本轮保留原页与句柄。 */
-    }
-
-    if(request == EPD_BOOK_PREV && book.page == 1)                                            /* PREV 从第 1 页再向前会越界；其余请求继续校验。 */
-    {
-        phase("first-page");                                                                  /* 发布 first-page，说明拒绝发生在书籍首页。 */
-        return -ERANGE;                                                                       /* 首页无法前翻，记录页界错误，不移动游标。 */
-    }
-
-    if(request == EPD_BOOK_NEXT && book.page == pages)                                        /* NEXT 且当前页已达到 pages 时没有下一页。 */
-    {
-        phase("last-page");                                                                   /* 发布 last-page，说明拒绝发生在书籍末页。 */
-        return -ERANGE;                                                                       /* 末页无法后翻，记录页界错误，不移动游标。 */
-    }
-
-    /* 阶段 3｜取得只读句柄。依据 A：fs_file_t_init()/fs_open()；用 opened 把本轮新增句柄的清理责任交给 worker。 */
-    if(!book.path[0])                                                                         /* book.path 为空才申请新句柄，否则复用已持有的文件。 */
-    {
-        fs_file_t_init(&book_file);                                                           /* 清理句柄结构的初始状态，满足 fs_open() 的调用约定。 */
-        err = fs_open(&book_file, path, FS_O_READ);                                           /* 用 FS_O_READ 打开 NOR 文件；err 非零表示没有完成本次打开。 */
-        if(err)                                                                               /* 打开失败不登记所有权，由 worker 发布文件错误。 */
+        /* 书目无效或读取失败时退出，面板未访问。 */
+        if(err)
         {
-            return err;                                                                       /* 原样上报打开失败，已有书籍与面板状态不受影响。 */
+            return err;
         }
 
-        *opened = true;                                                                       /* 登记本轮已新开句柄；后续定位或显示失败时由 worker 关闭。 */
+        /* 只有显式选择书架、先前有待保存进度、书号相同且 SHA 一致时复用内存成功页。 */
+        if(request == EPD_SHELF_OPEN && book.dirty && book.id == next->id &&
+           !memcmp(book.digest, next->digest, sizeof(book.digest)))
+        {
+            next->page = book.page;
+        }
     }
-
-    /* 阶段 4｜定位目标页。页码从 1 开始，偏移为 (页码−1)×PAGE_BYTES；候选状态在显示完成前不公开。 */
-    next->page = opening ? 1 : (request == EPD_BOOK_NEXT ? book.page + 1 : book.page - 1);    /* OPEN 从第 1 页开始，NEXT 加一页，PREV 减一页。 */
-    next->pages = pages;                                                                      /* 候选总页数来自通过校验的文件长度。 */
-
-    if(opening)                                                                               /* 只有 OPEN 需登记路径，NEXT/PREV 沿用已发布的路径。 */
+    else if(request == EPD_BOOK_OPEN)                                             /* 路径诊断打开从第 1 页开始，其余分支处理邻页。 */
     {
-        strcpy(next->path, path);                                                             /* 复制已经验长的路径进候选状态，成功发布后供状态查询和句柄管理使用。 */
+        if(book.path[0] && strcmp(book.path, arg))                                /* 已有活动路径且新路径不同时要求先关闭旧书。 */
+        {
+            phase("close-current-book");                                          /* 阶段提示说明冲突来自旧书尚未关闭。 */
+            return -EBUSY;                                                        /* 拒绝替换已发布路径。 */
+        }
+
+        strcpy(next->path, arg);                                                  /* 复制已通过长度检查的 NOR 路径到候选会话。 */
+        next->id         = 0;                                                     /* id=0 将诊断路径与持久书架记录区分。 */
+        next->page       = 1;                                                     /* 路径打开固定显示首屏。 */
+        next->saved_page = 0;                                                     /* 无磁盘书架进度，saved_page 置 0。 */
+        next->dirty      = false;                                                 /* 诊断路径初始没有待保存进度。 */
+        err              = shelf_pages(next->path, &next->pages);                 /* 核对点阵文件长是否为整页，并记录有效页数。 */
+
+        /* 文件不合法时交给 worker 发布错误。 */
+        if(err)
+        {
+            return err;
+        }
+    }
+    else                                                                          /* 剩余请求按当前书页的邻页计算。 */
+    {
+        /* 没有显示过有效页就无法选择相邻页。 */
+        if(!book.page)
+        {
+            return -EBADF;
+        }
+
+        uint32_t pages;                                                           /* pages 接收当前实际文件页数，与打开时的快照比对。 */
+        err = shelf_pages(book.path, &pages);                                     /* 再读路径并按固定页长验收。 */
+
+        /* 文件错误优先；页数改变时拒绝沿用原页范围。 */
+        if(err || pages != book.pages)
+        {
+            return err ? err : -EINVAL;
+        }
+
+        if(request == EPD_BOOK_PREV && book.page == 1)                            /* PREV 且当前页为 1 时没有上一页。 */
+        {
+            phase("first-page");                                                  /* 发布首页阶段，便于 Shell 区分页界错误。 */
+            return -ERANGE;                                                       /* 越界时不打开本次显示文件。 */
+        }
+
+        if(request == EPD_BOOK_NEXT && book.page == pages)                        /* NEXT 且当前页等于实际总页数时没有下一页。 */
+        {
+            phase("last-page");                                                   /* 发布末页阶段供 Shell 查询。 */
+            return -ERANGE;                                                       /* 越界时不移动文件游标。 */
+        }
+
+        next->page = request == EPD_BOOK_NEXT ? book.page + 1 : book.page - 1;    /* 校验通过后从已提交页计算相邻的目标页。 */
     }
 
-    return fs_seek(&book_file, (next->page - 1) * PAGE_BYTES, FS_SEEK_SET);                   /* 以 FS_SEEK_SET 从文件起点定位目标页；非零时由 worker 回滚并清理新句柄。 */
+    /* 阶段 2｜打开、校验并定位。以临时句柄访问点阵；散列或定位失败时由 worker 统一归还。 */
+    err = fs_open(file, next->path, FS_O_READ);                                   /* 只读打开本轮短生命周期点阵文件，未打开则跳过后续读盘。 */
+    if(!err && next->id)                                                          /* 成功打开且有持久书号时，才按目录散列校验完整文件。 */
+    {
+        phase("shelf-verify");                                                    /* 发布完整文件校验阶段。 */
+        err = shelf_verify(file, next);                                           /* 文件或摘要变化时拒绝显示，worker 回收句柄。 */
+    }
+
+    /* 前置步骤成功后定位到目标页起始字节，否则保持首错。 */
+    if(!err)
+    {
+        err = fs_seek(file, (next->page - 1) * PAGE_BYTES, FS_SEEK_SET);
+    }
+
+    return err;                                                                   /* 返回页准备结果；打开过的临时句柄由本轮 worker 收尾。 */
 }
 
 /**
- * @brief       串行执行 Shell 请求，提交面板结果和最后一次成功的阅读进度。
- * @param   p1  [输入] 线程启动参数，本函数不使用。
- * @param   p2  [输入] 线程启动参数，本函数不使用。
- * @param   p3  [输入] 线程启动参数，本函数不使用。
+ * @brief      保存 BIN 阅读位置并记下失败原因。
+ * @param   s  [输入输出] 非空，已成功显示页及待保存状态。
+ * @retval     0 已保存或无需保存，负值为持久化错误。
+ */
+static int save_position(struct epd_reader_status *s)
+{
+    /* 保存已显示页并登记结果；失败时保留底层错误，供 worker 选择何时重试。 */
+    int err = shelf_save(s);    /* err 保存双槽进度写入和回读结果。 */
+    s->save_error = err;        /* 保存错误留在候选阅读快照中，供查询与下一次重试控制。 */
+
+    /* 写入失败时报告书号及页码，调用者可重新请求保存或关闭。 */
+    if(err)
+    {
+        printk("Shelf save failed id=%u page=%u err=%d; retry close\n", s->id, s->page, err);
+    }
+
+    return err;                 /* 原样返回进度保存结果。 */
+}
+
+/**
+ * @brief       串行执行面板、书架、TXT 和待机请求。
+ * @param   p1  [输入] 保留，未使用。
+ * @param   p2  [输入] 保留，未使用。
+ * @param   p3  [输入] 保留，未使用。
  * @retval      无，线程常驻。
- * @note        由 K_THREAD_DEFINE 静态启动；enqueue() 写完请求后用 request_pending 通知。
- * @note        阶段 1 取得请求快照 → 2 取得唤醒锁 → 3 执行请求 → 4 回滚失败并释放资源 → 5 发布结果。
+ * @note        阶段 1 取得请求快照 → 2 判定请求类别并准备本轮资源 → 3 分派请求 → 4 回收临时资源并回滚 → 5 发布结果。
  */
 static void worker(void *p1, void *p2, void *p3)
 {
-    /* 常驻串行处理。面板只有一组写线和一根 BUSY#，由一个线程等待并发起操作，可防止 Shell 请求交错发送。 */
-    while(true)                                                                        /* 每轮处理一条请求，结束后回到信号量等待下一条。 */
+    bool flush_later = false;                                                                                   /* flush_later 初始为 false；已发布会话有未保存页且无保存错误时启动空闲计时。 */
+    for(;;)                                                                                                     /* 常驻线程反复处理 Shell、系统或自己发起的一条请求。 */
     {
-        /* 阶段 1｜取得请求快照。enqueue() 写完单槽才给信号量；status.running 在发布结束前拒绝再次入队，pending_path 因此可直接使用。 */
-        k_sem_take(&request_pending, K_FOREVER);                                       /* 等待 enqueue() 通知；没有请求时阻塞，直到有待消费的槽位。 */
-
-        k_mutex_lock(&status_lock, K_FOREVER);                                         /* 与提交方、查询方共用 status_lock，确保快照来自同一次发布。 */
-        
-        enum epd_request request      = pending;                                       /* request 记录本轮待处理的枚举，后续分派都用这一份。 */
-        enum panel_state result       = panel_state;                                   /* result 取当前面板状态，作为是否需要复位及发布结果的起点。 */
-        struct epd_reader_status next = book;                                          /* next 初始为已发布阅读状态，后续先修改候选副本。 */
-
-        k_mutex_unlock(&status_lock);                                                  /* 完成快照后放锁，后续 NOR 操作和 BUSY 等待在锁外执行。 */
-
-        /* 阶段 2｜取得唤醒锁。依据 A：sys_wake_lock() 的 FULL_WAKE_LOCK 约定；避免自动休眠打断文件读取或面板时序，失败则直接发布。 */
-        phase("wake-lock");                                                            /* 发布 wake-lock 阶段，拿锁失败时日志仍可定位。 */
-
-        bool reading = request >= EPD_BOOK_OPEN && request <= EPD_BOOK_PREV;           /* reading 在 OPEN 到 PREV 闭区间置真，对应三条要准备目标页的请求。 */
-        bool opened  = false;                                                          /* opened 初始为 false，prepare_page() 成功新开文件后置 true。 */
-        bool touched = false;                                                          /* touched 初始为 false，进入 operate() 前置 true，表示面板可能被访问。 */
-
-        int err      = sys_wake_lock(FULL_WAKE_LOCK);                                  /* err 为完整唤醒锁申请结果；0 表示取得，非零直接去阶段 5。 */
-
-        if(!err)                                                                       /* 只在取得唤醒锁时执行操作，申请失败没有需要归还的锁。 */
+        /* 阶段 1｜取得请求快照。空闲保存只可占用空槽，前台请求或关机已经占槽时重新等待。 */
+        int timeout = k_sem_take(&request_pending, flush_later ? K_SECONDS(8) : K_FOREVER);                     /* 无待保存变化时一直等；待保存时最多等 8 秒再尝试空闲保存。 */
+        k_mutex_lock(&status_lock, K_FOREVER);                                                                  /* 和提交、查询、关机共用状态锁，保护单槽和本轮快照。 */
+        if(timeout)                                                                                             /* 信号量等待非零时尝试合成空闲保存请求。 */
         {
-            /* 阶段 3｜执行请求。关书和偏好命令只更新阅读会话；显示请求先准备好数据，再进入硬件路径，错误由阶段 4 回滚。 */
-            if(request == EPD_BOOK_CLOSE)                                              /* CLOSE 单独处理文件释放，其余请求走后续分派。 */
+            if(status.running || shutting_down)                                                                 /* 超时之后若前台已占槽或已开始关机，保留现有请求。 */
             {
-                /* 关闭文件并保留屏上画面。依据 A：fs_close()；关闭失败时句柄仍可重试，成功关闭后只保留用户偏好。 */
-                phase("reader-close");                                                 /* 发布 reader-close，供查询定位文件关闭结果。 */
-                err = fs_close(&book_file);                                            /* 成功关闭返回 0；失败时 fs_close() 保留句柄的挂载引用。 */
-                if(!err)                                                               /* 确认关闭成功才清空书籍记录，否则由阶段 4 保留路径。 */
+                k_mutex_unlock(&status_lock);                                                                   /* 放锁让提交或关机方完成状态更新。 */
+                continue;                                                                                       /* 重新等待下一条通知，不消费前台槽中的操作。 */
+            }
+
+            pending   = EPD_SHELF_SAVE;                                                                         /* 空槽内合成本次保存操作码。 */
+            queued_at = k_uptime_get_32();                                                                      /* 记录空闲保存开始排队的毫秒值。 */
+            status    = (struct epd_status){ .phase = "save-idle", .running = true };                           /* 标记 save-idle 在途，其余计时和错误字段清零。 */
+        }
+
+        enum epd_request request = pending;                                                                     /* request 是本轮操作，UI 映射后可能替换成实际动作。 */
+        enum panel_state result = panel_state;                                                                  /* result 初始取当前面板状态，完成面板操作后派生新状态。 */
+        struct epd_reader_status previous = book, next = book;                                                  /* previous 是本轮原快照并承接保存结果，next 是待发布副本。 */
+        k_mutex_unlock(&status_lock);                                                                           /* 取完快照立即解锁，文件读取和面板传输在锁外执行。 */
+
+        /* 阶段 2｜判定请求类别并准备本轮资源。临时文件只用于 BIN；FULL_WAKE_LOCK 取得失败时直接走结果发布。 */
+
+        bool indexed = request == EPD_SHELF_OPEN || request == EPD_SHELF_RESUME;                                /* indexed 标记索引或最近书恢复入口。 */
+        bool opening = indexed || request == EPD_BOOK_OPEN;                                                     /* opening 合并两类书架入口和诊断路径打开。 */
+        bool reading = opening || request == EPD_BOOK_NEXT || request == EPD_BOOK_PREV;                         /* reading 标记需读取 BIN 数据的打开或相邻页切换。 */
+        bool long_page = request >= EPD_FLOW_OPEN && request <= EPD_FLOW_RESUME;                                /* long_page 初始标记需要依据 TXT 做排版的打开至恢复。 */
+        long_page = long_page || request == EPD_FLOW_HIT;                                                       /* 搜索命中跳转也走正文页准备。 */
+        bool ui = request >= EPD_UI_SHELF;                                                                      /* ui 标记会解释为视图操作而不是直接 Shell 阅读命令。 */
+        struct reader_view_state next_view = view;                                                              /* next_view 初始为已显示视图，面板成功后才发布变化。 */
+        unsigned value = 0;                                                                                     /* value 默认 0，UI 分派可写入书号、章号或字号。 */
+        bool ui_frame = false;                                                                                  /* ui_frame 初始为 false，界面自行画完静态帧时置 true。 */
+        bool touched = false;                                                                                   /* touched 初始为 false，尝试操作面板后失败时用它作废历史。 */
+        struct fs_file_t file;                                                                                  /* file 是当前请求独占的临时 BIN 句柄，其他请求不打开它。 */
+        fs_file_t_init(&file);                                                                                  /* 初始化临时文件对象，收尾依据 mp 判断是否曾成功打开。 */
+        phase("wake-lock");                                                                                     /* 发布唤醒锁阶段，拿锁失败时日志可定位。 */
+
+        int err = sys_wake_lock(FULL_WAKE_LOCK);                                                                /* err 保存完整唤醒锁结果，失败则跳过文件和面板分派。 */
+        if(!err)                                                                                                /* 仅取得唤醒锁时访问 NOR 和面板，退出该块后归还。 */
+        {
+            /* 阶段 3｜分派请求。依次解释 UI、保存操作、诊断和候选帧；任何准备错误都阻止写面板。 */
+            if(ui && request != EPD_UI_STANDBY)                                                                 /* 待机请求单独处理，其余 UI 输入先转换为实际操作。 */
+            {
+                phase("ui-prepare");                                                                            /* 发布候选界面准备阶段。 */
+
+                /* 已有 BIN 书页会话时拒绝混用 TXT UI。 */
+                if(previous.page)
                 {
-                    /* 保留 prefer_du（波形偏好）和 dual_frames（DU 帧数偏好）。
-                     * 其余字段由复合字面量清零，取消原书页码、路径、计数与历史。
-                     */
-                    next = (struct epd_reader_status){ .prefer_du = book.prefer_du,
-                                                       .dual_frames = book.dual_frames };
+                    err = -EBUSY;
+                }
+                else
+                {
+                    err = reader_ui_prepare(request, &next_view, &request, &value);                             /* 否则让 UI 解释输入并更新候选视图、实际请求和参数。 */
+                }
+
+                ui_frame  = request == EPD_TXT_PAGE;                                                            /* UI 产出静态帧时标记已画好，避免重复执行单页 TXT 入口。 */
+                long_page = request >= EPD_FLOW_OPEN && request <= EPD_FLOW_RESUME;                             /* 根据改写后的操作重新标记正文排版动作。 */
+            }
+
+            if(err)                                                                                             /* 界面准备失败时只报错，不继续执行实际阅读操作。 */
+            {
+                printk("EPD UI prepare err=%d\n", err);                                                         /* 输出 UI 准备错误，已发布视图仍保留。 */
+            }
+            else if(request == EPD_UI_STANDBY)                                                                  /* 显式待机命令先保存当前正文进度。 */
+            {
+                phase("standby-request");                                                                       /* 发布待机保存阶段。 */
+                err = flow_active() && view.view == VIEW_PAGE ? flow_save() : -EBADF;                           /* 只有活动 TXT 且处于正文页时允许保存后请求待机。 */
+                if(!err)                                                                                        /* 保存成功后才标记待机并通知系统。 */
+                {
+                    atomic_set(&standby_armed, 1);                                                              /* 打开待机握手标志，暂停接受移动和确认键。 */
+                    system_request_fast_standby();                                                              /* 申请快速待机；实际进入由系统电源管理完成。 */
                 }
             }
-            else if(request == EPD_BOOK_MODE_GC || request == EPD_BOOK_MODE_DU)        /* MODE_GC 和 MODE_DU 都只改波形偏好，其余请求继续分派。 */
+            else if(flow_active() && !ui_frame && request != EPD_SLEEP && request != EPD_INIT && request < EPD_FLOW_OPEN && request != EPD_BOOK_CLOSE &&
+                    request != EPD_SHUTDOWN_CLOSE && request != EPD_SHELF_SAVE)
             {
-                /* 更新后续翻页的波形偏好。它只参与下一次波形选择，本轮不传帧。 */
-                phase("reader-mode");                                                  /* 发布 reader-mode，区分偏好变更和实际翻页结果。 */
-                next.prefer_du = request == EPD_BOOK_MODE_DU;                          /* MODE_DU 置允许 DU 的偏好，MODE_GC 清除它。 */
+                phase("close-current-book");                                                                    /* 发布先关闭旧书的阶段。 */
+                err = -EBUSY;                                                                                   /* 已有长 TXT 会话时拒绝与之冲突的操作。 */
             }
-            else if(request == EPD_BOOK_SINGLE || request == EPD_BOOK_DUAL)            /* SINGLE 和 DUAL 都只改帧数偏好，其余请求进入文件或面板操作。 */
+            else if(request >= EPD_FLOW_FIND && request <= EPD_FLOW_FAULT)                                      /* FIND 至 FAULT 这一组走资源、查找和试验命令分派。 */
             {
-                /* 更新 DU 的传帧方式。它只在下次确实选中 DU 时生效，本轮不传帧。 */
-                phase("reader-frames");                                                /* 发布 reader-frames，供 Shell 确认偏好变更。 */
-                next.dual_frames = request == EPD_BOOK_DUAL;                           /* DUAL 请求置双帧偏好，SINGLE 清除；仅实际使用 DU 时读取。 */
+                phase(request == EPD_FLOW_FIND ? "flow-find" : request == EPD_FLOW_STATS ? "flow-stats"
+                                                                                         : "flow-fault");
+                err = flow_resource(request, pending_path);                                                     /* 使用已入队参数调用 TXT 诊断，不进入面板刷新。 */
             }
-            else                                                                       /* 其他请求为初始化、测试图案、深睡或读页，走共享面板路径。 */
+            else if(request == EPD_FLOW_MARK || request == EPD_FLOW_TOC)                                        /* MARK 和 TOC 在当前长文内保存书签或读取目录。 */
             {
-                if(reading)                                                            /* reading 为真时先校验并定位文件；其余请求不创建文件操作。 */
+                phase(request == EPD_FLOW_MARK ? "flow-mark" : "flow-toc");                                     /* 按读目录或存书签设置阶段，区分持久化错误。 */
+                err = flow_control(request);                                                                    /* 返回控制操作结果，不发图。 */
+            }
+            else if(request == EPD_SHELF_LIST)                                                                  /* LIST 输出点阵书架，不切换当前页。 */
+            {
+                phase("shelf-list");                                                                            /* 发布列目录阶段。 */
+                err = shelf_list(&previous);                                                                    /* 使用原快照区分落盘进度和屏幕页码。 */
+            }
+            else if(request == EPD_BOOK_CLOSE || request == EPD_SHUTDOWN_CLOSE || request == EPD_SHELF_SAVE)    /* 关闭、关机以及空闲保存都共用进度处理。 */
+            {
+                phase(request == EPD_BOOK_CLOSE ? "reader-close" : "shelf-save");                               /* 区分显式关闭日志与持久进度保存阶段。 */
+                err = request == EPD_SHELF_SAVE ? 0 : flow_close();                                             /* 空闲保存不关闭 TXT；其他关闭请求先保存并结束长文会话。 */
+
+                /* 上一步成功才尝试保存原来的 BIN 阅读位置。 */
+                if(!err)
                 {
-                    /* 准备目标页并登记是否取得新句柄。文件校验或定位失败发生在面板操作之前，不改变已显示画面。 */
-                    err = prepare_page(request, &next, &opened);                       /* err 承接文件准备结果；0 表示游标已到目标页，非零时跳过面板。 */
+                    err = save_position(&previous);
                 }
 
-                if(!err)                                                               /* 读页准备成功或无需文件时才进入面板路径，文件错误直接走阶段 4。 */
+                next = previous;                                                                                /* 保留最新的保存字段及错误供后续发布或回滚。 */
+                if(!err && request != EPD_SHELF_SAVE)                                                           /* 保存成功且是关闭类请求时清空会话，保留刷新用户偏好。 */
                 {
-                    /* 选择 DU 须同时满足：① reading 为读页请求；② request 不是首开 OPEN；③ 面板 result 为 READY；
-                     * ④ book.prefer_du 允许 DU；⑤ book.history_valid 为真；⑥ book.du_count 小于 DU_LIMIT。任一不符则用 GC 路径准备后续显示。
-                     */
-                    bool du   = reading && request != EPD_BOOK_OPEN && result == READY && book.prefer_du && book.history_valid && book.du_count < DU_LIMIT;
-                    bool dual = du && book.dual_frames;                                /* 只有实际选 DU 且用户选择双帧才传旧页和目标页，否则只写目标帧。 */
+                    next = (struct epd_reader_status){ .prefer_du = previous.prefer_du,
+                                                       .dual_frames = previous.dual_frames };
+                }
+            }
+            else if(request == EPD_BOOK_MODE_GC || request == EPD_BOOK_MODE_DU)                                 /* 波形命令仅更新下次翻页的波形选择。 */
+            {
+                phase("reader-mode");                                                                           /* 发布改波形偏好阶段。 */
+                next.prefer_du = request == EPD_BOOK_MODE_DU;                                                   /* DU 置允许短波形，GC 清除该偏好。 */
+            }
+            else if(request == EPD_BOOK_SINGLE || request == EPD_BOOK_DUAL)                                     /* 帧数命令仅更新下次实际 DU 的发送偏好。 */
+            {
+                phase("reader-frames");                                                                         /* 发布改帧数偏好阶段。 */
+                next.dual_frames = request == EPD_BOOK_DUAL;                                                    /* DUAL 选双帧，SINGLE 选单帧。 */
+            }
+            else                                                                                                /* 其余请求需要准备数据或实际访问面板。 */
+            {
+                if(long_page)                                                                                   /* 长 TXT 请求需要先准备候选点阵。 */
+                {
+                    phase("flow-layout");                                                                       /* 发布正文排版阶段。 */
+                    err = previous.page ? -EBUSY : flow_prepare(request, ui ? value : atoi(pending_path));      /* 已有 BIN 会话时拒绝；UI 参数直接用 value，Shell 取入队数字串。 */
+                }
 
-                    touched = true;                                                    /* 从调用 operate() 起保守认定面板可能受影响，供失败路径决定历史是否可沿用。 */
+                if(request == EPD_TXT_PAGE && !ui_frame)                                                        /* 单页 TXT 且 UI 尚未生成画面时运行独立单页排版。 */
+                {
+                    phase("txt-layout");                                                                        /* 发布单页 TXT 布局阶段。 */
+                    err = previous.page ? -EBUSY : epd_txt_render();                                            /* 已有 BIN 阅读会话时拒绝切换，否则用固定文本和字库绘制。 */
+                }
 
-                    /* 按请求访问面板：ASLEEP 或 FAULT 时先重建，读页才传 book_file，du 决定刷新波形。
-                     * 第五参是双帧的目标页码 next.page，0 表示不发送额外旧帧；旧页码在 operate() 内取 book.page。
-                     */
-                    err = operate(request, result == ASLEEP || result == FAULT, reading ? &book_file : NULL, du, dual ? next.page : 0);
+                /* BIN 读页需校验书目、打开临时文件并定位目标页。 */
+                if(reading)
+                {
+                    err = prepare_page(request, pending_path, &next, &file);
+                }
 
-                    /* 收尾释放 CS#。设备已绑定时即尝试拉高；端口指针存在只表示端口已绑定，释放失败要纳入本轮结果。 */
-                    if(ports[EPD_CS_GPIO / 32])                                        /* 仅在 CS# 所属 GPIO 设备指针存在时尝试释放片选；否则跳过此收尾。 */
+                if(!err && opening && previous.dirty)                                                           /* 打开新目标且原书有未保存页时，先完成原书存盘。 */
+                {
+                    phase("save-before-switch");                                                                /* 发布换书前保存阶段。 */
+                    err = save_position(&previous);                                                             /* 保存失败时停止切书，previous 带出错误供后续重新保存。 */
+
+                    /* 仅保存成功、候选 id 非零、书号相同及摘要匹配时同步刚持久化的页码。 */
+                    if(!err && next.id && next.id == previous.id &&
+                       !memcmp(next.digest, previous.digest, sizeof(next.digest)))
                     {
-                        int deselect = drive(EPD_CS_GPIO, 1);                          /* deselect 单独记录 CS# 拉高结果，避免直接覆盖操作错误。 */
+                        next.saved_page = previous.saved_page;                                                  /* 同书恢复时将刚确认的已保存页带入候选快照。 */
+                    }
+                }
 
-                        if(!err)                                                       /* 仅在面板操作成功时采用片选释放的结果。 */
+                if(!err)                                                                                        /* 各类数据和保存步骤都成功后才操作面板。 */
+                {
+                    /* DU 要求六项同时满足：① 为 BIN 读页、② 非打开、③ 面板 READY、
+                     * ④ 用户允许 DU、⑤ 旧页历史有效、⑥ 连续次数低于 DU_LIMIT。
+                     */
+                    bool du = reading && !opening && result == READY && previous.prefer_du &&
+                              previous.history_valid && previous.du_count < DU_LIMIT;
+                    bool dual = du && previous.dual_frames;                                                     /* 双帧只在 DU 选中且用户要求双帧时使用。 */
+                    touched = true;                                                                             /* 即将进入面板路径；本轮失败时需作废上一页历史。 */
+                    enum epd_request image = long_page ? EPD_TXT_PAGE : (indexed ? EPD_BOOK_OPEN : request);    /* TXT 共用 epd_txt_frame，书架点阵沿用 BIN 打开路径。 */
+
+                    /* 面板未就绪时先初始化。BIN 传本轮文件，双帧时传目标页码；GC 或单帧 DU 的第五参为 0。 */
+                    err = operate(image, result != READY,
+                                  reading ? &file : NULL, du, dual ? next.page : 0);
+
+                    if(ports[EPD_CS_GPIO / 32])                                                                 /* CS# 设备已绑定时尝试拉高，失败也纳入本轮结果。 */
+                    {
+                        int cs_err = drive(EPD_CS_GPIO, 1);                                                     /* cs_err 单独记录解除片选的错误。 */
+
+                        /* 只有前面成功才用片选错误替换结果。 */
+                        if(!err)
                         {
-                            err = deselect;                                            /* 释放成功维持 0，失败将 GPIO 错误并入本轮结果。 */
+                            err = cs_err;
                         }
                     }
 
-                    /* 派生面板状态与历史标志。刷新后的状态用于下一次接纳和波形选择，失败时下次显示需重建。 */
-                    result = err ? FAULT : (request == EPD_SLEEP ? ASLEEP : READY);    /* 操作或收尾失败进 FAULT；深睡成功进 ASLEEP，其余成功进 READY。 */
-                    next.history_valid = reading && !err;                              /* 只有读页且全部成功才建立可用于 DU 的历史；其他面板操作令历史失效。 */
+                    result             = err ? FAULT : (request == EPD_SLEEP ? ASLEEP : READY);                 /* 错误进入 FAULT，深睡成功为 ASLEEP，其余成功进 READY。 */
+                    next.history_valid = reading && !err;                                                       /* 只有成功显示 BIN 页时建立下次 DU 的旧页历史。 */
 
-                    if(reading && !err)                                                /* 成功完成读页后才更新末次波形、帧数和连续 DU 次数。 */
+                    if(reading && !err)                                                                         /* 刷新与片选都成功且为 BIN 读页时登记波形及保存状态。 */
                     {
-                        next.last_du   = du;                                           /* last_du 记录本轮实际使用 DU 还是 GC，供查询显示 last。 */
-                        next.last_dual = dual;                                         /* last_dual 记录本轮是否写了旧图和新图两帧。 */
-                        next.du_count  = du ? book.du_count + 1 : 0;                   /* DU 成功在旧计数上加一，GC 成功清零，供下次翻页限次。 */
+                        next.last_du    = du;                                                                   /* 记录实际使用 DU 或 GC，供 status 查询。 */
+                        next.last_dual  = dual;                                                                 /* 记录本次 DU 是否实际发送过双帧。 */
+                        next.du_count   = du ? previous.du_count + 1 : 0;                                       /* 成功 DU 递增连续次数，GC 清零。 */
+                        next.dirty      = next.id != 0;                                                         /* 通过书架打开的书页需要保存，诊断路径不写位置。 */
+                        next.save_error = 0;                                                                    /* 成功显示新页后清除旧保存错误，允许重新进入定时保存。 */
                     }
                 }
             }
 
-            /* 阶段 4｜回滚失败并释放资源。保留上一成功页，同时按面板访问情况作废历史、按句柄所有权收回文件；失败结果交给阶段 5。 */
-            if(err)                                                                    /* err 非零就丢弃候选进度；成功则留待阶段 5 发布。 */
+            sys_wake_unlock(FULL_WAKE_LOCK);                                                                    /* 释放本轮取得的完整唤醒锁，允许电源策略继续运行。 */
+        }
+
+        /* 阶段 4｜回收临时资源并回滚。文件打开或传输失败仍会归还句柄，面板状态不明时作废旧页。 */
+        if(file.mp)                                                                                             /* 仍有挂载引用说明临时点阵文件尚需归还。 */
+        {
+            int close_err = fs_close(&file);                                                                    /* 关闭本轮打开而未在 operate() 正常路径释放的文件。 */
+
+            /* 只有此前无错且关闭失败时更新错误与阶段。 */
+            if(close_err && !err)
             {
-                next = book;                                                           /* 恢复上次公开的路径和成功页码，供查询及重试。 */
+                err = close_err;
+                phase("reader-close-file");
+            }
+        }
 
-                if(touched)                                                            /* 进入过面板流程才需作废历史；纯文件失败可保留上一帧历史。 */
-                {
-                    next.history_valid = false;                                        /* 强制后续翻页走 GC 重建基线。 */
-                }
+        if(err)                                                                                                 /* 任一步失败时回滚候选阅读状态。 */
+        {
+            next = previous;                                                                                    /* 从原快照恢复成功页，并保留该快照中更新过的保存结果。 */
 
-                /* 回收本轮取得的文件。依据 A：fs_close() 失败保留挂载引用；若失败则记下路径，供 CLOSE 重试。 */
-                if(opened && fs_close(&book_file))                                     /* 仅尝试关闭本轮新开的句柄；关闭失败时进入路径保留分支。 */
-                {
-                    strcpy(next.path, pending_path);                                   /* 复制新开的路径以匹配仍持有的句柄，后续可用 CLOSE 重试。 */
-                }
+            /* 曾尝试访问面板时作废旧页历史，下一次读页回退到 GC。 */
+            if(touched)
+            {
+                next.history_valid = false;
+            }
+        }
+
+        /* 阶段 5｜发布结果。状态锁内公布结果、提交通过刷新的候选视图并通知等待关机的一方。 */
+        k_mutex_lock(&status_lock, K_FOREVER);                                                                  /* 取得状态锁，开始发布完整的本轮结果。 */
+        panel_state     = result;                                                                               /* 发布面板状态，供后续操作决定是否复位。 */
+        book            = next;                                                                                 /* 发布成功的候选书籍状态或恢复后的原快照。 */
+        status.error    = err;                                                                                  /* 对外公布本轮实际错误码。 */
+        status.total_ms = k_uptime_get_32() - queued_at;                                                        /* 用低 32 位 uptime 差记录从排队到发布的耗时。 */
+        status.running  = false;                                                                                /* 清除进行中标志；解锁后才可接受下一笔请求。 */
+        flush_later     = next.dirty && !next.save_error;                                                       /* 有待保存页且上次保存没有报错时，下轮启用空闲保存计时。 */
+
+        /* 打印面板状态、失败阶段、错误码和三段计时。 */
+        printk("EPD %s phase=%s err=%d image_ms=%u refresh_ms=%u busy_ms=%u total_ms=%u\n",
+               state_names[result], status.phase, err, status.image_ms, status.refresh_ms, status.busy_ms, status.total_ms);
+
+        /* 只有正文成功刷出后才把排版候选变为已显示锚点。 */
+        if(long_page && !err)
+        {
+            flow_commit();
+        }
+
+        if(!err && ui && request != EPD_UI_STANDBY)                                                             /* UI 操作完成且非待机命令时发布候选视图。 */
+        {
+            /* 返回书架且 TXT 仍活动时关闭正文会话；此前在准备书架时已经尝试保存。 */
+            if(next_view.view == VIEW_SHELF && flow_active())
+            {
+                flow_close();
             }
 
-            /* 归还阶段 2 的系统唤醒锁，使系统可按策略休眠；阶段 5 只发布结果。 */
-            sys_wake_unlock(FULL_WAKE_LOCK);                                           /* 归还已取得的 FULL_WAKE_LOCK，成功与失败均执行一次。 */
+            view = next_view;                                                                                   /* 将成功显示的视图变为当前视图。 */
+
+            /* 打印已刷出的 UI 视图、游标、条目数和当前书架序号。 */
+            printk("UI committed view=%u cursor=%u count=%u book=%u\n",
+                   view.view, view.cursor, view.count, view.book_index);
         }
-
-        /* 阶段 5｜发布结果。在状态锁内提交面板与书籍状态并打印日志，保证一笔结果完整；读 NOR 和 BUSY 等待都在锁外。 */
-        k_mutex_lock(&status_lock, K_FOREVER);                                         /* 重新取得 status_lock，避免新的排队操作拆开这次发布。 */
-        panel_state     = result;                                                      /* panel_state 供下一次请求校验权限并判断是否复位。 */
-        book            = next;                                                        /* book 接收成功更新或阶段 4 回滚后的记录。 */
-        status.error    = err;                                                         /* status.error 对外公布首个操作错误；0 为成功。 */
-        status.total_ms = k_uptime_get_32() - queued_at;                               /* status.total_ms 用低 32 位 uptime 差记录入队至结果发布的毫秒数。 */
-        status.running  = false;                                                       /* 清除在途标志；解锁后允许下一条请求进入单槽。 */
-
-        /* 输出面板状态、末阶段、错误和毫秒计时；刷新尚未成功时也可据此定位失败步骤。 */
-        printk("EPD %s phase=%s err=%d image_ms=%u refresh_ms=%u busy_ms=%u total_ms=%u\n", state_names[panel_state], status.phase, status.error, status.image_ms, status.refresh_ms, status.busy_ms, status.total_ms);
-
-        if(request >= EPD_BOOK_OPEN)                                                   /* 从 OPEN 起的阅读类操作附加书籍日志，其他操作只有面板总览。 */
+        else if(!err && long_page)                                                                              /* Shell 直接执行长文动作成功时同步 UI 的正文视图。 */
         {
-            /* 输出成功页、波形偏好与末次实际使用、DU 历史及旧新帧计时，便于对应 Shell 的翻页结果。 */
-            printk("EPD book %s page=%u/%u mode=%s last=%s du=%u history=%d frames=%s old=%ums new=%ums\n", next.path, next.page, next.pages, next.prefer_du ? "du" : "gc", next.last_du ? "du" : "gc", next.du_count, next.history_valid, next.last_dual ? "dual" : "single", status.old_ms, status.new_ms);
+            view.view = VIEW_PAGE;                                                                              /* 当前屏幕内容来自长 TXT。 */
+            if(request == EPD_FLOW_OPEN || request == EPD_FLOW_RESUME)                                          /* 打开或续读时用请求参数记住当前书号。 */
+            {
+                view.book_index = atoi(pending_path);                                                           /* 保存 1 基书号，返回书架可定位对应行。 */
+            }
+        }
+        else if(!err && (request == EPD_BOOK_CLOSE || reading || request == EPD_TXT_PAGE))                      /* 关闭、BIN 阅读或单页 TXT 成功后清除长文 UI 状态。 */
+        {
+            view = (struct reader_view_state){ 0 };                                                             /* 将视图和游标恢复为未打开的零值。 */
         }
 
-        k_mutex_unlock(&status_lock);                                                  /* 松开发布锁后回到循环顶部，等待下一次通知。 */
+        /* 重绘成功、原请求为 REDRAW 且仍有待机握手时清除快速待机。 */
+        if(!err && pending == EPD_UI_REDRAW && atomic_cas(&standby_armed, 1, 0))
+        {
+            system_clear_fast_standby();                                                                        /* 清除由本次重绘兑现的快速待机状态。 */
+        }
+
+        /* 独立单页 TXT 成功后输出发送与 BUSY# 耗时；菜单借用该帧时跳过。 */
+        if(request == EPD_TXT_PAGE && !ui_frame && !err)
+        {
+            printk("TXT committed page=1/1 mode=gc send_ms=%u busy_ms=%u\n",
+                   status.new_ms, status.busy_ms);
+        }
+        else if(request >= EPD_BOOK_OPEN && request < EPD_TXT_PAGE)                                             /* 点阵阅读和书架请求单独输出进度，其他请求跳过此行。 */
+        {
+            /* 输出点阵阅读和书架的成功页、已保存页、波形和分帧用时。 */
+            printk("Reader id=%u page=%u/%u saved=%u dirty=%u save_err=%d mode=%s last=%s last_frames=%u old_ms=%u new_ms=%u total_ms=%u\n",
+                   next.id, next.page, next.pages, next.saved_page, next.dirty, next.save_error,
+                   next.prefer_du ? "du" : "gc", next.page ? (next.last_du ? "du" : "gc") : "none",
+                   next.page ? (next.last_dual ? 2 : 1) : 0, status.old_ms, status.new_ms, status.total_ms);
+        }
+
+        /* 关机专用保存请求完成后通知关机线程读取本轮状态。 */
+        if(shutting_down && request == EPD_SHUTDOWN_CLOSE)
+        {
+            k_sem_give(&shutdown_done);
+        }
+
+        k_mutex_unlock(&status_lock);                                                                           /* 解锁后允许查询或下一笔请求并回到等待循环。 */
     }
 }
 
-/* Zephyr 静态创建常驻 worker，3072 B 栈（含文件系统调用）、优先级 10、启动延时 0；以信号量等待任务而不占用 Shell。 */
+/**
+ * @brief   在关机或重启切断电源前，限时排空并保存阅读进度。
+ * @param   无
+ * @retval  0 已保存或无会话，-EBUSY 已有收尾请求，-ETIMEDOUT 超时，其余负值为等待或持久化错误。
+ * @note    系统电源入口即使收到错误也继续电源转换。
+ * @note    阶段 1 建立关机屏障 → 2 等正在执行的请求完成 → 3 提交专用保存并等待完成。
+ */
+int epd_reader_shutdown(void)
+{
+    /* 阶段 1｜建立关机屏障。共享状态锁防止新排队破坏待保存进度，失败时由电源层记录错误。 */
+    const uint32_t budget_ms = 15000;                                                /* 总等待预算为 15,000 ms，限制关机或重启阻塞时间。 */
+    const uint32_t start = k_uptime_get_32();                                        /* start 是本次关机协调的 uptime 低 32 位。 */
+    int err = k_mutex_lock(&status_lock, K_MSEC(budget_ms));                         /* err 保存第一笔状态锁取得结果，最多使用总预算。 */
+
+    /* 加锁失败无法安全建立关机屏障，原样返回。 */
+    if(err)
+    {
+        return err;
+    }
+
+    /* 已有另一条关机流程时释放本次取得的锁并返回忙。 */
+    if(shutting_down)
+    {
+        k_mutex_unlock(&status_lock);
+        return -EBUSY;
+    }
+
+    shutting_down = true;                                                            /* 禁止新的普通提交，让当前操作和专用保存先收尾。 */
+    uint32_t elapsed = k_uptime_get_32() - start;                                    /* elapsed 表示从关机开始已花费的毫秒数。 */
+
+    /* 阶段 2｜等正在执行的请求完成。轮询之间放锁，超时不再等待。 */
+    while(status.running && elapsed < budget_ms)                                     /* 当前请求仍在途且预算尚未用尽时继续等候。 */
+    {
+        k_mutex_unlock(&status_lock);                                                /* 暂时放锁，允许 worker 发布结果。 */
+        k_sleep(K_MSEC(MIN(10u, budget_ms - elapsed)));                              /* 最多睡 10 ms，且不超过计算出的剩余预算。 */
+        elapsed = k_uptime_get_32() - start;                                         /* 醒来后重新计算已耗时间。 */
+
+        /* 达到截止时间时已无锁可放，直接返回超时。 */
+        if(elapsed >= budget_ms)
+        {
+            return -ETIMEDOUT;
+        }
+
+        err = k_mutex_lock(&status_lock, K_MSEC(budget_ms - elapsed));               /* 用剩余预算重新加锁，以检查同一份状态。 */
+
+        /* 锁未取得时把失败交回电源流程。 */
+        if(err)
+        {
+            return err;
+        }
+
+        elapsed = k_uptime_get_32() - start;                                         /* 把成功重新加锁所花的时间计入预算。 */
+    }
+
+    /* 即使已经取得锁，预算耗尽也先放锁再退出。 */
+    if(elapsed >= budget_ms)
+    {
+        k_mutex_unlock(&status_lock);
+        return -ETIMEDOUT;
+    }
+
+    /* BIN 未显示页且无活动 TXT 时不用提交保存，放锁后返回成功。 */
+    if(!book.page && !flow_active())
+    {
+        k_mutex_unlock(&status_lock);
+        return 0;
+    }
+
+    /* 阶段 3｜提交专用保存并等待完成。worker 先发结果再给信号，超时后电源流程继续。 */
+    pending   = EPD_SHUTDOWN_CLOSE;                                                  /* 登记只由此关机入口提交的关闭与保存请求。 */
+    queued_at = k_uptime_get_32();                                                   /* 记录排队毫秒值用于 worker 计时。 */
+    status    = (struct epd_status){ .phase = "shutdown-save", .running = true };    /* 标记 shutdown-save 在途，重置本笔错误与用时。 */
+    k_sem_give(&request_pending);                                                    /* 参数就绪后唤醒负责保存的 worker。 */
+    k_mutex_unlock(&status_lock);                                                    /* 解锁后 worker 才能取得该槽位并开始处理。 */
+    err = k_sem_take(&shutdown_done, K_MSEC(budget_ms - elapsed));                   /* 用剩余预算等待关机专用完成通知。 */
+
+    /* 等待失败交给电源层记录，由它继续关机或重启。 */
+    if(err)
+    {
+        return err;
+    }
+
+    return status.error;                                                             /* shutdown_done 之前已写入操作结果，普通入队屏障防止替换该值。 */
+}
+
 K_THREAD_DEFINE(epd_worker, 3072, worker, NULL, NULL, NULL, 10, 0, 0);

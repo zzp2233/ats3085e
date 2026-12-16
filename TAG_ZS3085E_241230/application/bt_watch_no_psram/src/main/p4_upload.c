@@ -326,6 +326,7 @@ static int signed_post(struct p4_work *w, const uint8_t *key, size_t key_size, c
 static int init_body(struct p4_work *w, const struct p4_record *r)
 {
 
+    /* 云端先收到文件身份与元数据。录音正文另由 PUT 请求按后端指定的范围上传。 */
     /* n 保存 snprintf 所需的 JSON 字节数；负值或超过工作区均阻止提交 init。 */
     int n = snprintf(w->body, sizeof(w->body),
                      "{\"localFileId\":\"%s\",\"fileMd5\":\"%s\",\"fileSize\":%u,"
@@ -434,6 +435,7 @@ static int identity(struct p4_work *w, struct p4_json r, bool completed)
  */
 static int progress(struct p4_json r, uint32_t size, bool complete)
 {
+    /* 例如只收到文件尾部时，累计量可以非零而从文件头算起的连续量仍为零。 */
     /* uploadedBytes 是已上传总量，contiguousUploadedBytes 是从文件开头连续上传的字节数。complete
      * 为真时两者都须等于文件总长。 uploaded 是服务器累计接收量，contiguous 是从文件开头无缺口的
      * 已接收量，单位均为字节。
@@ -463,6 +465,7 @@ static int progress(struct p4_json r, uint32_t size, bool complete)
 static int part_read(void *context, uint32_t offset, uint8_t *data, unsigned int size)
 {
     /* 以减法检查 offset+size，避免无符号加法先溢出。 */
+    /* 把服务器指定的片起点加到片内位置，得到原录音的绝对读取地址。 */
     struct p4_work *w = context;    /* w：读取回调的上下文指向产生该分片的工作区。 */
 
     /* 片内偏移越过片尾或请求长度超出剩余部分时返回源错误。 */
@@ -804,6 +807,7 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
                   const uint8_t *key, size_t key_size, const struct p4_io *io)
 {
 
+    /* 板端上传从可重复读取的录音源开始，经初次查询、发送缺片、再次对账和提交完成。 */
     /* res 引用 init 或 complete 的结果对象，pending 引用其中的待传分片数组。 */
     struct p4_json res, pending;
 
@@ -1047,6 +1051,7 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         }
 
         /* 提交 body 使用已验证后固定下来的会话和上传标识。 */
+        /* 本协议的 complete 请求以这两个标识关联已上传内容，正文在先前 PUT 阶段已发送。 */
         n = snprintf(w->body, sizeof(w->body), "{\"syncSessionId\":\"%s\",\"multipartUploadId\":\"%s\"}",
                      w->session, w->upload);
 
@@ -1183,6 +1188,7 @@ success:
     stage = "SOURCE_FINAL";
 
     /* 即使曾在此前查到已完成，此处仍需证实本地源可回读且摘要一致。 */
+    /* HTTP 成功后还要重新核对本地源摘要，只有同一份录音才能发布最终业务成功。 */
     if((ret = verify_source(w, r, stage)))
     {
         goto fail;

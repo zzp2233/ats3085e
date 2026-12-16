@@ -12,6 +12,9 @@
 #include <sys_monitor.h>
 #include "sys_wakelock.h"
 #include "system_app.h"
+#ifdef CONFIG_EPD_SE0390NQZ02
+#include "epd_se0390nqz02.h"    /* 声明 EPD UI 请求和入队入口。 */
+#endif
 
 #ifdef CONFIG_PLAYTTS
 #include "tts_manager.h"
@@ -63,11 +66,28 @@ void system_input_event_handle(uint32_t key_event)
 		|| (key_event & KEY_TYPE_TRIPLE_CLICK) == KEY_TYPE_TRIPLE_CLICK
 		|| (key_event & KEY_TYPE_SHORT_UP) == KEY_TYPE_SHORT_UP
 		|| (key_event & KEY_TYPE_LONG_DOWN) == KEY_TYPE_LONG_DOWN) {
-//		tts_manager_stop(NULL); 
+//		tts_manager_stop(NULL);
 	}
 #endif
 
 	SYS_LOG_INF(" 0x%x\n", key_event);
+#ifdef CONFIG_EPD_SE0390NQZ02
+    /* 优先处理阅读器按键。按键释放时只发异步请求，GPIO 与刷屏由 EPD worker 负责。 */
+    if((key_event & ~KEY_TYPE_ALL) == KEY_TBD)                                               /* 去掉事件类型位后只拦截板上用于阅读器的 KEY_TBD。 */
+    {
+        uint32_t type = key_event & KEY_TYPE_ALL;                                            /* type 保留短按、长按等事件类型位。 */
+        int err = 0;                                                                         /* err 初始为 0，只有释放事件提交请求时才改为接纳结果。 */
+        if(type == KEY_TYPE_SHORT_UP || type == KEY_TYPE_LONG_UP)                            /* 仅短按释放或长按释放产生阅读动作，按下及持续阶段跳过。 */
+        {
+            err = epd_ui_submit(type == KEY_TYPE_SHORT_UP ? EPD_UI_MOVE : EPD_UI_SELECT);    /* 短按移动选项或翻页，长按确认或打开阅读菜单。 */
+        }
+
+        /* 输出原始事件、是否为可处理的释放以及排队返回码。 */
+        printk("EPD key event=0x%08x release=%u enqueue=%d\n", key_event,
+               type == KEY_TYPE_SHORT_UP || type == KEY_TYPE_LONG_UP, err);
+        goto release_lock;                                                                   /* 阅读器已消费此按键，跳到本函数原有唤醒锁释放点。 */
+    }
+#endif
 
 #ifdef CONFIG_SYS_STANDBY
 	/**drop fisrt key event when resume*/
@@ -90,8 +110,11 @@ void system_input_event_handle(uint32_t key_event)
 		SYS_LOG_INF("drop key workup %d \n",system_wakeup_time());
 	}
 #endif
-	
+
 #ifdef CONFIG_SYS_WAKELOCK
+#ifdef CONFIG_EPD_SE0390NQZ02
+release_lock:                                                                                /* KEY_TBD 分支和普通事件共用的 FULL_WAKE_LOCK 释放入口。 */
+#endif
 	sys_wake_unlock(FULL_WAKE_LOCK);
 #endif
 }

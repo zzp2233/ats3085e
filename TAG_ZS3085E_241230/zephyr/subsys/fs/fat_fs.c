@@ -29,6 +29,48 @@ K_MEM_SLAB_DEFINE(fatfs_dirp_pool, sizeof(DIR),
 K_MEM_SLAB_DEFINE(fatfs_filep_pool, sizeof(FIL),
             CONFIG_FS_FATFS_NUM_FILES, 4);    /* 内存块数由允许的并发文件数决定，按 4 字节对齐。 */
 
+#ifdef CONFIG_EPD_SE0390NQZ02    /* 仅在 EPD 构建记录 FIL 池峰值。 */
+static unsigned file_peak;    /* FIL 池从启动至今同时分配的最大槽数，初值为 0。 */
+
+/**
+ * @brief         读取 FatFs 文件对象池的当前占用与峰值。
+ * @param   used  [输出] 非空，接收当前分配块数。
+ * @param   peak  [输出] 非空，接收启动后的最大分配块数。
+ * @retval        无
+ */
+void epd_fat_file_usage(unsigned *used, unsigned *peak)
+{
+    /* 抓取文件池快照。依据 A：fatfs_filep_pool 和 k_mem_slab_num_used_get()；同一中断临界区保证两项计数一致。 */
+    unsigned key = irq_lock();                             /* 保存进临界区前的中断状态，保护用量与峰值快照。 */
+    *used = k_mem_slab_num_used_get(&fatfs_filep_pool);    /* 读取当前已经分配的 FIL 数量。 */
+    *peak = file_peak;                                     /* 读取锁内记录的最高占用数。 */
+    irq_unlock(key);                                       /* 完成两字段快照后恢复原中断状态。 */
+}
+
+/**
+ * @brief        从 FatFs 文件池取一块 FIL，并记下使用峰值。
+ * @param   ptr  [输出] 非空，成功时接收池块地址。
+ * @retval       0 成功，负值表示非阻塞分配失败。
+ */
+static int alloc_file_slot(void **ptr)
+{
+    /* 申请文件池槽并更新诊断高水位。池空立刻返回，调用者通过原错误出口上报。 */
+    unsigned key = irq_lock();                                        /* 取得中断锁，分配成功与峰值更新成为一笔操作。 */
+    int err = k_mem_slab_alloc(&fatfs_filep_pool, ptr, K_NO_WAIT);    /* 非阻塞申请一个 FIL；返回非零表示池已无可用项。 */
+
+    /* 只在分配成功后按当前用量更新峰值。 */
+    if(!err)
+    {
+        file_peak = MAX(file_peak, k_mem_slab_num_used_get(&fatfs_filep_pool));
+    }
+
+    irq_unlock(key);                                                  /* 恢复原中断状态，后续文件 I/O 在锁外进行。 */
+    return err;                                                       /* 返回内存池结果，打开入口据此决定是否建立 FatFs 句柄。 */
+}
+#else
+#define alloc_file_slot(ptr) k_mem_slab_alloc(&fatfs_filep_pool, ptr, K_NO_WAIT)    /* 普通构建直接申请 FIL，仍使用 K_NO_WAIT。 */
+#endif
+
 /**
  * @brief         将 FatFs 状态映射为 VFS 错误码。
  * @param  error  [输入]一个 FatFs FRESULT 值。
@@ -116,7 +158,7 @@ static int fatfs_open(struct fs_file_t *zfp, const char *file_name, fs_mode_t mo
 
     /* 内核定长池限制可并发打开的文件数，分配不会等待其他线程。
      * 从定长文件池立即申请一块 FIL，池空时不阻塞。 */
-    if(k_mem_slab_alloc(&fatfs_filep_pool, &ptr, K_NO_WAIT) == 0)
+    if(alloc_file_slot(&ptr) == 0)            /* FIL 分配成功时才初始化对象；池满沿用打开错误路径。 */
     {
         (void)memset(ptr, 0, sizeof(FIL));    /* 清空可能复用的文件对象。 */
         zfp->filep = ptr;                     /* 将新对象接到 VFS 句柄下。 */
@@ -721,7 +763,7 @@ static int fatfs_open_cluster(struct fs_file_t *zfp, char *dir, uint32_t cluster
 
     /* 簇定位路径使用与普通文件打开相同的 FIL 池。
      * 从固定文件池获取按簇打开所需的 FIL。 */
-    if(k_mem_slab_alloc(&fatfs_filep_pool, &ptr, K_NO_WAIT) == 0)
+    if(alloc_file_slot(&ptr) == 0)            /* 按簇打开与路径打开共用 FIL 池和 EPD 峰值统计。 */
     {
         (void)memset(ptr, 0, sizeof(FIL));    /* 清空分配到的文件对象。 */
         zfp->filep = ptr;                     /* 保存后端指针以供扩展接口填入。 */

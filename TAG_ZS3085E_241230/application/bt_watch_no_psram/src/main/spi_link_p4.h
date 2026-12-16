@@ -189,6 +189,7 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
                           uint32_t length, char *response, unsigned int capacity, unsigned int *received,
                           unsigned int *http_code)
 {
+    /* 这一层把一笔云端 HTTP 请求拆为板间 SPI 交换，网络连接和服务器响应由 UMA503 处理。 */
     /* c：回调持有终端、响应收集区和文件传输适配对象。 */
     struct p4_spi_context *c      = context;
 
@@ -705,6 +706,7 @@ struct p4_embedded_job {
  */
 static int p4_resource_read(void *context, uint32_t offset, uint8_t *data, unsigned int size)
 {
+    /* P4 验证使用可按绝对偏移反复读取的内置录音资源，重试时能取回完全相同的文件区间。 */
     /* 要求句柄在整个上传期间有效，每次先定位，支持分片和补读。回读对象实际绑定为 NOR 上的
      * sd_file。 file 是 context 中借用的 NOR 录音句柄，在同一打开实例上先定位再读取。
      */
@@ -731,6 +733,7 @@ static int p4_resource_read(void *context, uint32_t offset, uint8_t *data, unsig
  */
 static int shell_p4upload(const struct shell *sh, size_t argc, char *argv[])
 {
+    /* Shell 命令准备录音资源和板间传输接口，随后由上传状态机进行校验与云端对账。 */
     struct p4_record *record;           /* record 指向 job 内的录音元数据。 */
 
     /* local_id 默认取配套录音的业务 ID。 */

@@ -29,6 +29,14 @@ if BT_MAIN_APP
 # DVB 显示排针 GPIO 模拟 SPI 的墨水屏诊断，需要 GPIO、Shell 和唤醒锁，同时排除原显示/触摸/UI 栈。
 menuconfig EPD_SE0390NQZ02
 	bool "SE0390NQZ02 diagnostic panel on the DVB display header"
+
+	# TXT 阅读依赖 NOR 文件系统，书目内容用 TinyCrypt 的 SHA-256 对账。
+	depends on FILE_SYSTEM
+	select TINYCRYPT
+	select TINYCRYPT_SHA256
+
+	# UTF-8 解码器以 C++ 编译，对外仍提供 C 链接接口。
+	select CPLUSPLUS
 	depends on BOARD_ATS3085E_DEV_WATCH_EXT_NOR && GPIO && SHELL && SYS_WAKELOCK
 	depends on !DISPLAY_CONTROLLER && !INPUT_DEV_ACTS_TP_KEY && !INPUT_POINTER
 	depends on !UI_MANAGER && !UI_SERVICE && !LVGL

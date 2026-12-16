@@ -29,7 +29,21 @@ if(CONFIG_EPD_SE0390NQZ02)
 
   # 生成的 epd_*.inc 位于当前二进制目录，给编译器添加其搜索路径。
   target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-  target_sources(app PRIVATE epd_se0390nqz02.c epd_se0390nqz02_shell.c)
+
+  # 在 EPD 目标内加入书架、页面绘制、长文排版和 UTF-8 解码器。
+  target_sources(app PRIVATE epd_se0390nqz02.c epd_se0390nqz02_shell.c epd_shelf.c epd_reader_ui.c epd_txt_page.c epd_reflow.c reader_utf8/reader_utf8.cpp)
+
+  # 可选强制链接解码入口，用于量测代码占用。
+  option(EPD_UTF8_TRIAL "Link the bounded UTF-8 decoder for resource measurement" OFF)
+  if(EPD_UTF8_TRIAL)
+
+    # 试验必须允许 C++ 编译，配置阶段发现缺失时立即停止。
+    if(NOT CONFIG_CPLUSPLUS)
+      message(FATAL_ERROR "EPD_UTF8_TRIAL requires CONFIG_CPLUSPLUS")
+    endif()
+    # 在 --gc-sections 下保留解码入口，以便独立量测。
+    zephyr_link_libraries(-Wl,--undefined=reader_utf8_next)
+  endif()
 endif()
 
 # File-backed P4 uploads can be built independently of the embedded test recording.

@@ -326,6 +326,9 @@ static int _sys_standby_process_s2(void)
 #ifdef CONFIG_WATCHDOG
 	watchdog_clear();
 #endif
+#ifdef CONFIG_EPD_SE0390NQZ02
+    bool returned_from_s3 = false;                       /* returned_from_s3 初始为 false；仅实际调用 S3 待机入口并返回后置位。 */
+#endif
 	while(true) {
 		if (sys_wakelocks_check(PARTIAL_WAKE_LOCK)
 			|| sys_wakelocks_check(FULL_WAKE_LOCK)) {
@@ -337,6 +340,9 @@ static int _sys_standby_process_s2(void)
 		os_thread_priority_set(os_current_get(), -2);
 
 		_sys_standby_enter_s3();
+#ifdef CONFIG_EPD_SE0390NQZ02
+        returned_from_s3 = true;                         /* 标记本轮出现 S3 返回，供恢复路径判断是否通知阅读器。 */
+#endif
 
 		/**have sys wake lock*/
 		if (_sys_standby_wakeup_from_s2()) {
@@ -350,6 +356,14 @@ static int _sys_standby_process_s2(void)
 		 &&	!(soc_get_aod_mode() && sys_s3_wksrc_get() == SLEEP_WK_SRC_RTC)) {
 		sys_wake_lock_ext(FULL_WAKE_LOCK, SYS_WAKE_LOCK_USER);
 		_sys_standby_exit_s1();
+#ifdef CONFIG_EPD_SE0390NQZ02
+        /* 在退出 S1 后把实际 S3 唤醒事件交给 EPD，便于恢复活动正文。 */
+        if(returned_from_s3)                             /* 只有走过 S3 的恢复才通知阅读器，纯 S2 退出时跳过。 */
+        {
+            extern void epd_ui_woke(unsigned source);    /* 声明应用层唤醒入口，输入为 SoC 返回的实际唤醒源。 */
+            epd_ui_woke(sys_s3_wksrc_get());             /* 传入本次 S3 唤醒源，阅读器按待机握手决定是否重绘。 */
+        }
+#endif
 		sys_wake_unlock_ext(FULL_WAKE_LOCK, SYS_WAKE_LOCK_USER);
 	}
 
@@ -404,10 +418,18 @@ static bool _sys_standby_is_auto_powerdown(void)
 
 static void _sys_standby_entry_sleep(enum pm_state state)
 {
+#ifdef CONFIG_EPD_SE0390NQZ02
+	/* EPD 板测日志关联已选的系统睡眠状态。 */
+	printk("EPD PM entry state=%u\n", state);    /* 记录诊断构建将进入的 Zephyr 电源状态编号。 */
+#endif
 	SYS_LOG_INF("enter \n");
 }
 static void _sys_standby_exit_sleep(enum pm_state state)
 {
+#ifdef CONFIG_EPD_SE0390NQZ02
+	/* EPD 板测日志用于将睡眠退出与阅读器重绘关联。 */
+	printk("EPD PM exit state=%u source=%u\n", state, sys_s3_wksrc_get());    /* 记录退出的电源状态及 SoC 最近的 S3 唤醒源。 */
+#endif
 	SYS_LOG_INF("enter \n");
 	sys_wakelocks_wake(PARTIAL_WAKE_LOCK);
 	os_sem_give(&wakeup_sem);
