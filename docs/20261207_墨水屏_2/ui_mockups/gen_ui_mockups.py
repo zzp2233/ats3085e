@@ -595,6 +595,122 @@ def ui16_stats():
     save(img, "ui-16-stats.png")
 
 
+# ---------------- UI-26 文件夹目录浏览（对照 X3 文件夹视图） ----------------
+def ui26_folder():
+    img, d = canvas()
+    statusbar(d, "文件夹 · 书籍", pct=0.54)
+    txt(d, (26, 56), "/", 16, False, "la")
+    hline(d, 80)
+    rows = [("store", "Pushed Images", "图片目录"),
+            ("store", "Pushed Books", "推送书籍"),
+            ("store", "自带外部字体", ".bin 字体"),
+            ("store", "自带预览书籍", ""),
+            ("book", "三国演义", "EPUB · 5605 页"),
+            ("book", "三体.txt", "TXT · UTF-8")]
+    y = 96
+    for i, (ic, name, sub) in enumerate(rows):
+        if i == 1:
+            d.rectangle([6, y - 4, W - 7, y + 66], outline=BLACK, width=2)
+        ICON[ic](d, 28, y + 14)
+        txt(d, (82, y + 12), name, 19, True, "la")
+        if sub:
+            txt(d, (82, y + 38), sub, 13, False, "la")
+        y += 76
+        hline(d, y - 8, 26, W - 27)
+    bottom_meta(d, "1 / 1", "", "54%", y=H - 62)
+    hint(d, "返回   选择   向左   向右")
+    save(img, "ui-26-folder.png")
+
+
+# ---------------- UI-27 X3 风格主页六宫格（复刻对照稿） ----------------
+def ui27_x3home():
+    img, d = canvas()
+    statusbar(d, "2026-12-17 10:02", pct=0.54)
+    # 继续阅读卡
+    y1 = 56
+    box(d, 22, y1, W - 22, y1 + 104)
+    box(d, 40, y1 + 16, 110, y1 + 88)
+    dither(d, 43, y1 + 19, 107, y1 + 85, mode=1)
+    txt(d, (130, y1 + 22), "通感一体化系统的", 18, True, "la")
+    txt(d, (130, y1 + 48), "波束成形策略研究", 18, True, "la")
+    d.rectangle([130, y1 + 72, W - 40, y1 + 76], fill=BLACK)
+    d.rectangle([130, y1 + 72, 130 + int((W - 170) * 0.68), y1 + 76], fill=BLACK)
+    txt(d, (130, y1 + 86), "68% · 0:13", 13, False, "la")
+    # 2×3 宫格
+    tiles = [("book", "返回阅读"), ("store", "文件夹"), ("screen", "视界"),
+             ("clock", "云同步"), ("power", "升级/APP"), ("key", "设置")]
+    cw, ch, gap = 228, 150, 18
+    gx0, gy0 = 22, y1 + 128
+    for i, (ic, name) in enumerate(tiles):
+        r, c = divmod(i, 2)
+        x = gx0 + c * (cw + gap)
+        y = gy0 + r * (ch + 18)
+        ix, iy = x + cw // 2 - 15, y + ch // 2 - 30
+        if i == 0:
+            d.rectangle([x - 3, y - 3, x + cw + 2, y + ch + 2], fill=BLACK)
+            d.rectangle([x, y, x + cw - 1, y + ch - 1], fill=WHITE)
+            box(d, x, y, x + cw - 1, y + ch - 1, w=2)
+            ICON[ic](d, ix, iy)
+            txt(d, (x + cw // 2, y + ch // 2 + 22), name, 17, True, "mm")
+        else:
+            box(d, x, y, x + cw - 1, y + ch - 1)
+            ICON[ic](d, ix, iy)
+            txt(d, (x + cw // 2, y + ch // 2 + 22), name, 17, False, "mm")
+    hint(d, "返回   选择   向左   向右")
+    save(img, "ui-27-x3home.png")
+
+
+# ---------------- UI-06B 阅读菜单 · 第 2 屏（排版） ----------------
+def ui06b_menu_p2():
+    img, d = canvas()
+    draw_reader(d, dim=True)
+    py0 = 424
+    d.rectangle([0, py0, W - 1, H - 34], fill=WHITE)
+    box(d, 0, py0, W - 1, H - 34, w=2)
+    txt(d, (22, py0 + 20), "阅读菜单", 18, True, "lm")
+    txt(d, (W - 22, py0 + 20), "第 2/3 屏", 14, False, "rm")
+    hline(d, py0 + 42)
+    items = [("字体设置", "24px"), ("行距段距", "1.5"), ("阅读方向", "竖屏"), ("深色", "关")]
+    y = py0 + 54
+    for i, (name, meta) in enumerate(items):
+        if i == 1:
+            d.rectangle([4, y - 2, W - 5, y + 38], fill=BLACK)
+            txt(d, (28, y + 18), name, 20, True, "lm", WHITE)
+            txt(d, (W - 28, y + 18), meta, 15, False, "rm", WHITE)
+        else:
+            txt(d, (28, y + 18), name, 20, False, "lm")
+            txt(d, (W - 28, y + 18), meta, 15, False, "rm")
+        y += 44
+    hint(d, "返回   选择   向左   向右")
+    save(img, "ui-06b-menu-p2.png")
+
+
+# ---------------- UI-06C 阅读菜单 · 第 3 屏（系统） ----------------
+def ui06c_menu_p3():
+    img, d = canvas()
+    draw_reader(d, dim=True)
+    py0 = 424
+    d.rectangle([0, py0, W - 1, H - 34], fill=WHITE)
+    box(d, 0, py0, W - 1, H - 34, w=2)
+    txt(d, (22, py0 + 20), "阅读菜单", 18, True, "lm")
+    txt(d, (W - 22, py0 + 20), "第 3/3 屏", 14, False, "rm")
+    hline(d, py0 + 42)
+    items = [("重建索引", "—"), ("自动翻页", "关"), ("关于本书", "—"),
+             ("全文搜索", "—"), ("极简模式", "关"), ("返回书架", "")]
+    y = py0 + 54
+    for i, (name, meta) in enumerate(items):
+        if i == 5:
+            d.rectangle([4, y - 2, W - 5, y + 38], fill=BLACK)
+            txt(d, (28, y + 18), name, 20, True, "lm", WHITE)
+            txt(d, (W - 28, y + 18), meta, 15, False, "rm", WHITE)
+        else:
+            txt(d, (28, y + 18), name, 20, False, "lm")
+            txt(d, (W - 28, y + 18), meta, 15, False, "rm")
+        y += 40
+    hint(d, "返回   选择   向左   向右")
+    save(img, "ui-06c-menu-p3.png")
+
+
 if __name__ == "__main__":
     ui01_boot()
     ui02_shelf()
@@ -602,6 +718,8 @@ if __name__ == "__main__":
     ui04_empty()
     ui05_read()
     ui06_menu()
+    ui06b_menu_p2()
+    ui06c_menu_p3()
     ui07_toc()
     ui08_pagegrid()
     ui09_bookmarks()
@@ -612,3 +730,5 @@ if __name__ == "__main__":
     ui14_error()
     ui15_device()
     ui16_stats()
+    ui26_folder()
+    ui27_x3home()

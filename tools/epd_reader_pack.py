@@ -102,6 +102,18 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def monochrome(page, threshold=160):
+    """Convert grayscale to black (0) and white (1), without dithering."""
+    return page.point(lambda value: 255 if value >= threshold else 0, mode="1")
+
+
+def pack_fpc_down(page):
+    """Source x, then Gate 799-y, most significant bit first, without a header."""
+    if page.mode != "1" or page.size != (WIDTH, HEIGHT):
+        raise ValueError("Expected a 540 x 800 1-bit preview")
+    return page.transpose(Image.Transpose.FLIP_TOP_BOTTOM).transpose(Image.Transpose.TRANSPOSE).tobytes()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("txt", type=Path)
@@ -133,13 +145,12 @@ def main():
                 draw.text((WIDTH - MARGIN, 751), ending, font=body, fill=0, anchor="rt")
             centered(draw, f"{num} / {len(pages)}", 751, args.font, 19)
             # 灰阶阈值 160 转成单色，黑为 0，白为 1。预览保留观看方向。
-            page = page.point(lambda value: 255 if value >= 160 else 0, mode="1")
+            page = monochrome(page)
             image_name = f"page-{num:03d}.png"
             page.save(previews / image_name)
             # 先翻转预览纵轴再转置，使文件外层为 Source 列，内层按 Gate 顺序每八点一字节。
             # FPC 朝下映射为 (Source, 799−Gate)，每页 540×100 B，无页头。
-            wire = page.transpose(Image.Transpose.FLIP_TOP_BOTTOM).transpose(Image.Transpose.TRANSPOSE)
-            packed = wire.tobytes()
+            packed = pack_fpc_down(page)
             stream.write(packed)
             digest.update(packed)
             records.append(dict(page=num, section=heading, png="preview/" + image_name,

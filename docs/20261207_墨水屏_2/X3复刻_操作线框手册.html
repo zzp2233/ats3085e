@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XTEINK X3 复刻 · 开机起全流程操作线框手册</title>
+<style>
+  :root{
+    --ink:#111; --line:#111; --mut:#777; --bg:#f1f0ec; --card:#fff;
+    --keep:#0a7d3c; --later:#b45309; --soft:#eceae4;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+  nav{position:sticky;top:0;z-index:20;background:var(--ink);color:#fff;padding:10px 18px;display:flex;flex-wrap:wrap;gap:14px;font-size:13px}
+  nav a{color:#fff;text-decoration:none;opacity:.85}
+  nav a:hover{opacity:1;text-decoration:underline}
+  .wrap{max-width:1180px;margin:0 auto;padding:24px 18px 60px}
+  header.intro{margin:18px 0 26px}
+  header.intro h1{font-size:24px;margin-bottom:8px}
+  header.intro p{color:#333;max-width:820px}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:13px}
+  .tag{display:inline-block;font-size:12px;padding:2px 8px;border:1px solid;border-radius:4px}
+  .tag.keep{color:var(--keep);border-color:var(--keep)}
+  .tag.later{color:var(--later);border-color:var(--later)}
+  .keys{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+  .key{border:1.5px solid var(--ink);border-radius:5px;padding:2px 9px;font-size:12px;background:#fff}
+  .key b{font-weight:700}
+  section.chapter{margin-top:38px}
+  section.chapter > h2{font-size:19px;border-left:4px solid var(--ink);padding-left:10px;margin-bottom:6px}
+  section.chapter > p.desc{color:#444;font-size:13px;margin-bottom:18px;max-width:820px}
+  .screen{display:grid;grid-template-columns:300px 1fr;gap:22px;background:var(--card);border:1px solid #ddd;border-radius:10px;padding:18px;margin-bottom:20px}
+  @media (max-width:820px){.screen{grid-template-columns:1fr}}
+  /* ===== 线框机身 ===== */
+  .frame{width:280px;aspect-ratio:540/800;border:2px solid var(--line);border-radius:10px;background:#fff;position:relative;overflow:hidden;display:flex;flex-direction:column;font-size:11px}
+  .f-top{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);font-size:11px}
+  .f-body{flex:1;padding:10px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+  .f-bar{border-top:1px solid var(--line);padding:7px 10px;display:flex;justify-content:space-around;font-size:10px;color:#333}
+  .ph{border:1.5px dashed #999;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#999;text-align:center;padding:6px}
+  .row{display:flex;align-items:center;gap:8px;padding:9px 6px;border-bottom:1px solid #ddd}
+  .row.sel{border:1.5px solid var(--ink);border-radius:6px;background:var(--soft)}
+  .row .ic{width:26px;height:26px;border:1.5px solid var(--ink);border-radius:5px;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px}
+  .row .t{flex:1}
+  .row .sub{font-size:9px;color:var(--mut)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;flex:1}
+  .tile{border:1.5px solid var(--line);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px 4px;text-align:center}
+  .tile .ic{width:30px;height:30px;border:1.5px solid var(--ink);border-radius:6px;display:flex;align-items:center;justify-content:center}
+  .tile.on{background:var(--ink);color:#fff}
+  .bookcard{border:1.5px solid var(--line);border-radius:8px;padding:10px;display:flex;gap:10px}
+  .bookcard .cov{width:58px;height:66px;border:1.5px solid var(--ink);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:18px}
+  .prog{height:5px;border:1px solid var(--ink);border-radius:3px;margin-top:6px;position:relative}
+  .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--ink)}
+  .menulist{display:flex;flex-direction:column}
+  .mi{padding:8px 6px;border-bottom:1px solid #eee;display:flex;justify-content:space-between}
+  .mi.sel{background:var(--ink);color:#fff;border-radius:6px}
+  .mi .v{color:var(--mut)}
+  .panel{border:1.5px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px;text-align:center}
+  .panel big{font-size:20px}
+  .h-line{height:8px;background:repeating-linear-gradient(90deg,#bbb 0 60px,transparent 60px 68px)}
+  .notes h3{font-size:16px;margin-bottom:6px}
+  .notes .path{font-size:12px;color:var(--mut);margin-bottom:8px}
+  .notes ol{margin:6px 0 0 18px;font-size:13px}
+  .notes ol li{margin:5px 0}
+  .notes .note{font-size:12px;color:#444;margin-top:10px;padding:8px 10px;background:var(--soft);border-radius:6px}
+  .notes .tag{margin-right:6px}
+  .kv{display:flex;justify-content:space-between;padding:7px 2px;border-bottom:1px solid #eee;font-size:12px}
+  .sw{width:34px;height:16px;border:1.5px solid var(--ink);border-radius:9px;position:relative}
+  .sw::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;background:var(--ink);border-radius:50%}
+  .sw.off::after{right:auto;left:2px;background:#fff;border:1px solid var(--ink)}
+  .pause{font-size:11px;color:var(--mut);text-align:center;margin-top:10px}
+</style>
+</head>
+<body>
+
+<nav>
+  <strong>X3 复刻线框手册</strong>
+  <a href="#s0">0 准备与开机</a>
+  <a href="#s1">1 主页</a>
+  <a href="#s2">2 选书</a>
+  <a href="#s3">3 阅读</a>
+  <a href="#s4">4 设置</a>
+  <a href="#s5">5 状态与故障</a>
+</nav>
+
+<div class="wrap">
+
+<header class="intro">
+  <h1>XTEINK 阅星曈 X3 · 复刻全流程操作线框手册</h1>
+  <p>从首次充电、开机、选书、阅读、菜单、设置到休眠与故障恢复，逐屏给出线框示意图、操作步骤、按键映射。线框按真机 540×800 屏比例绘制，文字标签即板端最终文案参考。</p>
+  <div class="legend">
+    <span class="tag keep">● 复刻保留：本项目 V1.x 实现</span>
+    <span class="tag later">○ X3 有但后置：依赖联网 / 外设，V1.x 不做</span>
+    <span class="keys" style="margin:0">
+      <span class="key"><b>BACK</b> 返回</span>
+      <span class="key"><b>OK</b> 选择/确认</span>
+      <span class="key"><b>←</b> 上一项/上一页</span>
+      <span class="key"><b>→</b> 下一项/下一页</span>
+    </span>
+  </div>
+</header>
+
+<!-- ============ 0 准备与开机 ============ -->
+<section class="chapter" id="s0">
+  <h2>0 准备与开机</h2>
+  <p class="desc">首次使用先充电，再长按电源开机；开机过程不操作按键，等待进入主页。</p>
+
+  <div class="screen" id="w01">
+    <div class="frame">
+      <div class="f-top"><span>充电中</span><span>🔴</span></div>
+      <div class="f-body" style="align-items:center;justify-content:center">
+        <div class="ph" style="width:120px;height:120px">磁吸 Pogo Pin<br>充电触点</div>
+        <div style="text-align:center;font-size:12px">首次使用充电 ≥ 30 分钟</div>
+        <div class="sub" style="font-size:10px;color:#777">红灯充电中 · 白灯充满（约 1–2 h）</div>
+      </div>
+      <div class="f-bar"><span>—</span><span>—</span><span>—</span><span>—</span></div>
+    </div>
+    <div class="notes">
+      <h3>W1 · 充电</h3>
+      <p class="path">进入：包装盒取出后首次上电前</p>
+      <ol>
+        <li>磁吸充电线对准机身底部四个 Pogo Pin 触点吸合。</li>
+        <li>首次使用先充电至少 30 分钟；电量过低可能无法开机。</li>
+        <li>充电中指示灯红，充满转白；用 5V/0.5A 及以上合规充电头。</li>
+      </ol>
+      <div class="note">对照真机：X3 为磁吸 Pogo Pin 充电，无 USB 口。我们复刻时充电方式随自身硬件，触点/指示灯位置在原理图阶段定案。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w02">
+    <div class="frame">
+      <div class="f-body" style="align-items:center;justify-content:center;gap:14px">
+        <div style="font-size:22px;font-weight:700;letter-spacing:2px">XTEINK</div>
+        <div class="h-line" style="width:150px"></div>
+        <div class="ph" style="width:170px;height:14px">启动进度 / 状态行</div>
+        <div style="font-size:10px;color:#777">正在初始化屏幕… / 挂载存储… / 检查书库…</div>
+      </div>
+      <div class="f-bar"><span>—</span><span>—</span><span>—</span><span>—</span></div>
+    </div>
+    <div class="notes">
+      <h3>W2 · 开机启动画面</h3>
+      <p class="path">进入：长按顶部电源键 0.8 s 以上</p>
+      <ol>
+        <li>长按电源键直到屏幕点亮（首次开机或关机状态下）。</li>
+        <li>启动画面依次显示：屏初始化 → 存储挂载 → 书库扫描 → 恢复上次进度。</li>
+        <li>完成后自动进入主页（W3）；任一步失败进错误页（W21）。</li>
+      </ol>
+      <div class="keys">
+        <span class="key">电源键 长按 = 开机/关机/唤醒</span>
+      </div>
+      <div class="note"><span class="tag keep">复刻保留</span>启动状态行逐行更新，避免 3.6 s 清屏期间用户以为死机。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 1 主页 ============ -->
+<section class="chapter" id="s1">
+  <h2>1 主页（Home）</h2>
+  <p class="desc">开机完成后的第一屏。上部是最近在读的继续阅读卡，下部是功能宫格；底栏常驻当前按键提示。</p>
+
+  <div class="screen" id="w03">
+    <div class="frame">
+      <div class="f-top"><span>2026-12-17 10:02</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="bookcard">
+          <div class="cov">✕</div>
+          <div style="flex:1">
+            <div style="font-size:11px;line-height:1.35">20221821 周看通感一体化系统的波束成形策略研究</div>
+            <div class="prog"><i style="width:68%"></i></div>
+            <div style="display:flex;justify-content:space-between;font-size:9px;color:#777;margin-top:3px"><span>68%</span><span>0:13</span></div>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="tile on"><div class="ic">▤</div><span>返回阅读</span></div>
+          <div class="tile"><div class="ic">▣</div><span>文件夹</span></div>
+          <div class="tile"><div class="ic">◍</div><span>视界</span></div>
+          <div class="tile"><div class="ic">☁</div><span>云同步</span></div>
+          <div class="tile"><div class="ic">⟳</div><span>升级/APP</span></div>
+          <div class="tile"><div class="ic">⚙</div><span>设置</span></div>
+        </div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选择</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W3 · 主页六宫格</h3>
+      <p class="path">进入：开机完成 / 任意界面按 BACK 回到栈底</p>
+      <ol>
+        <li><b>继续阅读卡</b>：显示最近一本书的封面占位、书名、进度%、阅读时长；按 <b>OK</b> 直接续读，不进二级菜单。</li>
+        <li><b>← / →</b> 在六个宫格间移动焦点，焦点格反白；<b>OK</b> 打开选中项。</li>
+        <li>宫格入口：返回阅读 / 文件夹 / 视界 / 云同步 / 升级·APP / 设置。</li>
+      </ol>
+      <div class="keys">
+        <span class="key"><b>←/→</b> 移动焦点</span>
+        <span class="key"><b>OK</b> 打开</span>
+        <span class="key"><b>BACK</b> 栈底无动作</span>
+      </div>
+      <div class="note">
+        <span class="tag keep">复刻保留</span>继续阅读直达卡、宫格文字标签、焦点反白。<br>
+        <span class="tag later">后置</span>「视界」（壁纸/发现）、「云同步」、「升级·APP」依赖联网与 App，V1.x 不进主页；本项目主页对应：继续阅读 + 书架/文件夹 + 设置。
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 2 选书 ============ -->
+<section class="chapter" id="s2">
+  <h2>2 选书（文件夹浏览）</h2>
+  <p class="desc">从主页「文件夹」进入，按目录逐级浏览，选中书籍打开阅读。</p>
+
+  <div class="screen" id="w04">
+    <div class="frame">
+      <div class="f-top"><span>▤ 15.0 GB</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row" style="color:#777">/</div>
+        <div class="row"><div class="ic">▣</div><div class="t">Pushed Images<div class="sub">图片目录</div></div></div>
+        <div class="row sel"><div class="ic">▣</div><div class="t">Pushed Books<div class="sub">推送书籍</div></div></div>
+        <div class="row"><div class="ic">▣</div><div class="t">自带外部字体<div class="sub">.bin 字体</div></div></div>
+        <div class="row"><div class="ic">▣</div><div class="t">自带预览书籍</div></div>
+        <div class="row"><div class="ic">▣</div><div class="t">书籍</div></div>
+      </div>
+      <div class="f-bar"><span>1 / 1</span><span></span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W4 · 文件夹根目录</h3>
+      <p class="path">进入：主页 → 文件夹</p>
+      <ol>
+        <li><b>← / →</b>（或上下键）在目录行间移动焦点，选中行加外框。</li>
+        <li><b>OK</b> 进入高亮文件夹。</li>
+        <li><b>BACK</b> 回上一级；根目录按 BACK 回主页。</li>
+      </ol>
+      <div class="keys">
+        <span class="key"><b>←/→</b> 移动</span>
+        <span class="key"><b>OK</b> 进入</span>
+        <span class="key"><b>BACK</b> 上级/返回</span>
+      </div>
+      <div class="note"><span class="tag keep">复刻保留</span>目录逐级进入、返回上级、容量与电量顶栏。目录/书名走 8.3 短名 + 索引映射。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w05">
+    <div class="frame">
+      <div class="f-top"><span>书籍</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="ic">📄</div><div class="t">三国演义<div class="sub">EPUB · 5605 页</div></div></div>
+        <div class="row sel"><div class="ic">📄</div><div class="t">波束成形策略研究<div class="sub">PDF · 13 页</div></div></div>
+        <div class="row"><div class="ic">📄</div><div class="t">三体.txt<div class="sub">TXT · UTF-8</div></div></div>
+        <div class="row"><div class="ic">📄</div><div class="t">读书笔记.epub<div class="sub">EPUB</div></div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选择</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W5 · 书籍文件列表</h3>
+      <p class="path">进入：文件夹 → 书籍 / Pushed Books</p>
+      <ol>
+        <li><b>← / →</b> 移动文件焦点；<b>OK</b> 打开书籍进入正文（W7）。</li>
+        <li>文件行显示书名、格式与页数/大小；损坏文件保留条目并标 `!`，打开时报错（W21）。</li>
+        <li>不支持格式（非 TXT/EPUB）不进阅读列表。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>列表行：图标 + 书名 + 副文本（格式/大小）。TXT 须 UTF-8 编码；GBK 由电脑端导入时转码。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w06">
+    <div class="frame">
+      <div class="f-top"><span>书籍</span><span>54%</span></div>
+      <div class="f-body" style="align-items:center;justify-content:center;gap:10px">
+        <div class="ph" style="width:90px;height:70px">书形图标</div>
+        <div style="font-size:14px;font-weight:700">书架还是空的</div>
+        <div style="font-size:10px;color:#777;text-align:center">把 .txt / .epub 拷到存储目录后<br>按选择重新扫描</div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>扫描</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W6 · 空文件夹 / 空书架</h3>
+      <p class="path">进入：目录下无文件时</p>
+      <ol>
+        <li>空态必须给图标 + 标题 + 一行导入说明，不能是纯白屏。</li>
+        <li><b>OK</b> 重新扫描存储（拷入文件后不用重启）；<b>BACK</b> 返回上级。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>空态四件套之一：空书架 / 无书签 / 搜索无结果 / 无目录，均要有明确文案。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3 阅读 ============ -->
+<section class="chapter" id="s3">
+  <h2>3 阅读</h2>
+  <p class="desc">正文页是占屏时间最长的界面；阅读菜单从正文呼出，集中所有排版与跳转功能。</p>
+
+  <div class="screen" id="w07">
+    <div class="frame">
+      <div class="f-top"><span>第 99 回 刘备乘时</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="h-line"></div>
+        <div class="h-line"></div>
+        <div class="h-line"></div>
+        <div class="h-line"></div>
+        <div class="h-line"></div>
+        <div class="h-line"></div>
+        <div class="h-line" style="width:60%"></div>
+      </div>
+      <div class="f-bar" style="justify-content:space-between"><span>271/5605</span><span>5%</span><span>← 上一页　→ 下一页　OK 菜单</span></div>
+    </div>
+    <div class="notes">
+      <h3>W7 · 正文阅读页</h3>
+      <p class="path">进入：书籍列表按 OK 打开 / 主页继续阅读卡</p>
+      <ol>
+        <li><b>→</b> 下一页，<b>←</b> 上一页；长按 <b>←/→</b> 连翻 10 页。</li>
+        <li>长按 <b>OK</b> 呼出阅读菜单（W8）。</li>
+        <li>到首/末页再按不翻页，状态条提示"已是第一/最后一页"，不改阅读位置。</li>
+      </ol>
+      <div class="keys">
+        <span class="key"><b>→</b> 下一页</span>
+        <span class="key"><b>←</b> 上一页</span>
+        <span class="key"><b>OK 长按</b> 菜单</span>
+        <span class="key"><b>BACK</b> 存进度回主页</span>
+      </div>
+      <div class="note"><span class="tag keep">复刻保留</span>顶栏章节名 + 电量时间；状态条页码 · 进度%；排版遵守段首缩进、首尾禁则、按像素折行。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w08">
+    <div class="frame">
+      <div class="f-top"><span>三国演义</span><span>🔋</span></div>
+      <div class="f-body" style="flex-direction:row;gap:8px">
+        <div class="menulist" style="flex:1.2">
+          <div class="mi sel"><span>蓝牙</span></div>
+          <div class="mi"><span>自动翻页</span></div>
+          <div class="mi"><span>章节</span></div>
+          <div class="mi"><span>字体设置</span></div>
+          <div class="mi"><span>跳转</span></div>
+          <div class="mi"><span>深色</span><span class="v">关</span></div>
+          <div class="mi"><span>重建索引</span></div>
+          <div class="mi"><span>阅读方向</span></div>
+          <div class="mi"><span>书签</span></div>
+          <div class="mi"><span>行距段距</span></div>
+          <div class="mi"><span>晃动</span><span class="v">关</span></div>
+        </div>
+        <div class="panel" style="flex:1">
+          <span>页码</span><big>271</big><span class="v">/ 5605</span>
+          <div class="h-line"></div>
+          <span>阅读时长 0:47</span>
+          <span>总进度 5%</span>
+        </div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选择</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W8 · 阅读菜单（左列功能 + 右上面板）</h3>
+      <p class="path">进入：正文时长按 OK</p>
+      <ol>
+        <li><b>← / →</b> 在功能项间移动；<b>OK</b> 执行高亮项；<b>BACK</b> 关闭菜单回正文，不丢位置。</li>
+        <li>右上面板常驻：电量、当前页/总页、阅读时长、总进度%。</li>
+        <li>菜单只刷底部/面板区域，正文背景压暗保留可见。</li>
+      </ol>
+      <div class="note">
+        <span class="tag keep">复刻保留</span>章节、字体设置、跳转、深色、重建索引、阅读方向、书签、行距段距、自动翻页。<br>
+        <span class="tag later">后置</span>蓝牙翻页器（BLE 外设）、晃动翻页（需加速度计）——无对应硬件时菜单项不显示。
+      </div>
+    </div>
+  </div>
+
+  <div class="screen" id="w09">
+    <div class="frame">
+      <div class="f-top"><span>目录</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="t">第 1 回 宴桃园豪杰三结义</div><div class="sub">p.1</div></div>
+        <div class="row sel"><div class="t">第 99 回 诸葛亮大破魏兵</div><div class="sub">p.271</div></div>
+        <div class="row"><div class="t">第 100 回 汉兵劫寨破曹真</div><div class="sub">p.298</div></div>
+        <div class="row"><div class="t">第 101 回 出陇上诸葛妆神</div><div class="sub">p.320</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>跳转</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W9 · 章节目录</h3>
+      <p class="path">进入：菜单 → 章节</p>
+      <ol>
+        <li><b>← / →</b> 上下移动章节（按住 >1 s 连滚）；<b>OK</b> 跳到该章并回正文。</li>
+        <li>当前章节整行反白；EPUB 多级目录扁平化两层，卷名作分隔标题行。</li>
+        <li>无目录的 TXT 显示"本书没有目录"，BACK 回正文。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w10">
+    <div class="frame">
+      <div class="f-top"><span>书签</span><span>3 条</span></div>
+      <div class="f-body">
+        <div class="row"><div class="t">第 99 回 · 助乎？战船战马…<div class="sub">12-17 09:41</div></div></div>
+        <div class="row sel"><div class="t">第 87 回 · 驱巨善六破蛮兵…<div class="sub">12-16 21:08</div></div></div>
+        <div class="row"><div class="t">第 61 回 · 赵云截江夺阿斗…<div class="sub">12-15 18:22</div></div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>跳转</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W10 · 书签列表</h3>
+      <p class="path">进入：菜单 → 书签</p>
+      <ol>
+        <li>正文里长按 <b>OK</b> 添加当前页书签；书签带章节名 + 上下文摘录 + 时间。</li>
+        <li><b>OK</b> 跳到选中书签；列表里长按 <b>OK</b> 删除（二次确认）。</li>
+        <li>空态："还没有书签"+ 添加方法提示。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w11">
+    <div class="frame">
+      <div class="f-body" style="justify-content:center;gap:12px">
+        <div class="panel"><span>按百分比</span><big>6%</big><span class="v">271 / 5605</span></div>
+        <div class="panel"><span>按页码</span><big>271</big><span class="v">±1 页 · 长按 ±10 页</span></div>
+        <div class="panel"><span>按章节</span><big>→ 目录</big></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>确认</span><span>减</span><span>加</span></div>
+    </div>
+    <div class="notes">
+      <h3>W11 · 跳转面板</h3>
+      <p class="path">进入：菜单 → 跳转</p>
+      <ol>
+        <li><b>← / →</b> 调整百分比/页码步进；长按连续步进。</li>
+        <li><b>OK</b> 确认跳转；<b>BACK</b> 取消，不改动当前位置。</li>
+        <li>目标越界自动夹到第 1 页或末页，并提示"已到边界"。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w12">
+    <div class="frame">
+      <div class="f-top"><span>排版设置</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="t">字体设置</div><div class="sub">24px</div></div>
+        <div class="row sel"><div class="t">行距段距</div><div class="sub">1.5</div></div>
+        <div class="row"><div class="t">阅读方向</div><div class="sub">竖屏</div></div>
+        <div class="row"><div class="t">深色</div><div class="sw off"></div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>切换</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W12 · 排版设置（字体 / 行距 / 方向 / 深色）</h3>
+      <p class="path">进入：菜单 → 字体设置 / 行距段距 / 阅读方向 / 深色</p>
+      <ol>
+        <li><b>← / →</b> 选项移动；<b>OK</b> 切换当前项，改动后立即用当前页重排预览，锚点按字符偏移保持，不跳回章首。</li>
+        <li>字体仅两档（24/32 px），第三方字体只认 .bin；深色 = 1bpp 反色。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>字号、行距、边距、页眉页脚、反色、残影间隔。换排版后按字符偏移换算位置，不按页码。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w13">
+    <div class="frame">
+      <div class="f-top"><span>菜单 · 第 3 屏</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="mi"><span>重建索引</span><span class="v">—</span></div>
+        <div class="mi"><span>自动翻页</span><span class="v">关</span></div>
+        <div class="mi"><span>关于本书</span><span class="v">—</span></div>
+        <div class="mi"><span>全文搜索</span><span class="v">—</span></div>
+        <div class="mi"><span>极简模式</span><span class="v">关</span></div>
+        <div class="mi sel"><span>返回书架</span></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选择</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W13 · 菜单系统项（重建索引 / 自动翻页 / 关于本书 / 搜索 / 极简 / 返回书架）</h3>
+      <p class="path">进入：菜单左右翻屏到第 3 屏</p>
+      <ol>
+        <li><b>重建索引</b>：翻页出现内容不全/重复/右侧空白时执行，可选"回当前页"或"从头开始"。</li>
+        <li><b>自动翻页</b>：0–9 s 间隔；属高刷功能，默认关闭，开启时提示刷新寿命代价。</li>
+        <li><b>关于本书</b>：看书名、格式、章节数、进度、时长、书签数。</li>
+        <li><b>返回书架</b>：存进度 → 清栈 → 回主页。</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4 设置 ============ -->
+<section class="chapter" id="s4">
+  <h2>4 设置与系统</h2>
+  <p class="desc">主页「设置」进入；列表式两级导航，BACK 逐级返回且焦点不丢。本节含设置首页、设备信息、显示刷新、电源休眠、按键测试，以及时间日期、存储管理、阅读设置、字体、壁纸、关于本机等子页。</p>
+
+  <div class="screen" id="w14">
+    <div class="frame">
+      <div class="f-top"><span>设置</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="ic">ⓘ</div><div class="t">设备信息</div></div>
+        <div class="row"><div class="ic">◐</div><div class="t">显示与刷新</div></div>
+        <div class="row sel"><div class="ic">Aa</div><div class="t">阅读设置</div></div>
+        <div class="row"><div class="ic">🕐</div><div class="t">时间与日期</div></div>
+        <div class="row"><div class="ic">⏻</div><div class="t">电源与休眠</div></div>
+        <div class="row"><div class="ic">⌨</div><div class="t">按键设置</div></div>
+        <div class="row"><div class="ic">▤</div><div class="t">存储管理</div></div>
+        <div class="row"><div class="ic">⓪</div><div class="t">关于本机</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>进入</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W14 · 设置首页</h3>
+      <p class="path">进入：主页 → 设置</p>
+      <ol>
+        <li>列表行：线框图标 + 主文本 + 副文本 + 右侧 `›`；焦点用外框（不整行反白，保留副标题可读）。</li>
+        <li><b>OK</b> 进子页；<b>BACK</b> 回上一级，返回后焦点停在原项。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>设备信息 / 显示刷新 / 阅读设置 / 时间日期 / 电源休眠 / 按键设置 / 存储管理 / 关于本机 / 恢复出厂。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w15">
+    <div class="frame">
+      <div class="f-top"><span>设备信息</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="kv"><span>型号</span><span>X3</span></div>
+        <div class="kv"><span>固件</span><span>V1.0</span></div>
+        <div class="kv"><span>屏幕</span><span>540×800</span></div>
+        <div class="kv"><span>主控</span><span>ATS3085E</span></div>
+        <div class="kv"><span>存储剩余</span><span>984 KB</span></div>
+        <div class="kv"><span>电量</span><span>54%</span></div>
+        <div class="kv"><span>累计刷新</span><span>12,403 次</span></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>导出日志</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W15 · 设备信息</h3>
+      <ol>
+        <li>键值行展示型号、固件、屏、主控、内存/存储、书籍数、字库、电量、累计刷新、开机耗时、序列号。</li>
+        <li>累计刷新用于估算屏寿命（约 100 万次）；长按 OK 导出诊断日志到存储。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w16">
+    <div class="frame">
+      <div class="f-top"><span>显示与刷新</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="t">翻页刷新模式</div><div class="sub">DU</div></div>
+        <div class="row"><div class="t">连续 DU 次数上限</div><div class="sub">10</div></div>
+        <div class="row"><div class="t">局部刷新</div><div class="sw"></div></div>
+        <div class="row"><div class="t">手动清理残影</div><div class="sub">→</div></div>
+        <div class="row"><div class="t">反色显示</div><div class="sw off"></div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>切换</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W16 · 显示与刷新</h3>
+      <ol>
+        <li>DU 快但有残影，GC 慢但干净；连续 10 次 DU 后强制一次全刷。</li>
+        <li>「手动清理残影」给看到脏字迹的用户一个自助全刷按钮。</li>
+        <li>每项给一句代价说明，不只给开关。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w17">
+    <div class="frame">
+      <div class="f-top"><span>电源与休眠</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row sel"><div class="t">自动休眠</div><div class="sub">3 分钟</div></div>
+        <div class="row"><div class="t">定时关机</div><div class="sub">从不</div></div>
+        <div class="row"><div class="t">低电保护阈值</div><div class="sub">3%</div></div>
+        <div class="row"><div class="t">休眠画面</div><div class="sub">当前书封面</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>切换</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W17 · 电源与休眠</h3>
+      <ol>
+        <li>自动休眠可选 1/3/5/10 分钟；进休眠前先存进度（A/B 双槽 + CRC），再让屏深睡。</li>
+        <li>低电 ≤5% 提示，≤3% 存进度后强制关机；唤醒回原页。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w18">
+    <div class="frame">
+      <div class="f-top"><span>按键设置</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="t">当前方案</div><div class="sub">四键</div></div>
+        <div class="row"><div class="t">长按阈值</div><div class="sub">0.8 s</div></div>
+        <div class="panel" style="margin-top:6px"><span>按键测试</span><big style="font-size:13px">等待按键…</big><span class="v">显示物理键 → 逻辑键</span></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>测试</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W18 · 按键设置与测试</h3>
+      <ol>
+        <li>展示当前键位方案（单键/四键/触控，只读）、长按阈值；<b>按键测试</b>实时显示按下的物理键与识别出的逻辑键 `BACK/OK/PREV/NEXT`。</li>
+        <li>测试页是联调刚需：没有它，映射对错和长按灵敏度只能靠猜。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>键位映射表随硬件方案切换，各屏底栏提示文案同步更新（对应 FR-049）。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w23">
+    <div class="frame">
+      <div class="f-top"><span>时间与日期</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="kv"><span>日期</span><span>2026-12-17</span></div>
+        <div class="kv"><span>时间</span><span>10:02</span></div>
+        <div class="row sel"><div class="t">时区</div><div class="sub">UTC+8 北京</div></div>
+        <div class="row"><div class="t">12/24 小时</div><div class="sub">24 小时</div></div>
+        <div class="row"><div class="t">状态栏显示时间</div><div class="sw"></div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>切换</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W23 · 时间与日期</h3>
+      <p class="path">进入：设置 → 时间与日期</p>
+      <ol>
+        <li><b>← / →</b> 移动项；<b>OK</b> 进入调整；数字步进用 <b>←/→</b>，长按连续步进。</li>
+        <li>本机靠 RTC 走时；跨时区手动选择。</li>
+      </ol>
+      <div class="note"><span class="tag later">后置</span>自动网络对时、时区自动定位需联网经 503，V1.x 手动设置。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w24">
+    <div class="frame">
+      <div class="f-top"><span>存储管理</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="panel" style="gap:8px">
+          <span>NOR 4.13 MiB · 剩余 984 KB</span>
+          <div class="prog"><i style="width:76%"></i></div>
+          <span class="v">书籍 2.6 MiB · 字库 1.29 MiB · 系统 0.26 MiB</span>
+        </div>
+        <div class="kv"><span>已存书籍</span><span>3 本</span></div>
+        <div class="kv"><span>剩余约可放</span><span>18 页</span></div>
+        <div class="row" style="border:1.5px solid var(--ink)"><div class="t">格式化存储</div><div class="sub">清空书籍与进度</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>格式化</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W24 · 存储管理</h3>
+      <ol>
+        <li>占用按书籍 / 字库 / 系统 / 剩余分段显示；剩余空间折算成可读页数，不用裸字节。</li>
+        <li>「格式化存储」需二次确认：再长按一次才执行；格式化会删除全部书籍、书签与进度。</li>
+      </ol>
+      <div class="note"><span class="tag keep">复刻保留</span>容量换算成人话（对应 D5 规避）；单本体积在设备信息/文件行可见。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w25">
+    <div class="frame">
+      <div class="f-top"><span>阅读设置</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row sel"><div class="t">默认续读</div><div class="sub">回上次位置</div></div>
+        <div class="row"><div class="t">页眉页脚</div><div class="sw"></div></div>
+        <div class="row"><div class="t">极简模式</div><div class="sw off"></div></div>
+        <div class="row"><div class="t">阅读方向</div><div class="sub">竖屏</div></div>
+        <div class="row"><div class="t">英文换行</div><div class="sub">按词</div></div>
+        <div class="row"><div class="t">摇一摇翻页</div><div class="sub">无传感器</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>切换</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W25 · 阅读设置</h3>
+      <ol>
+        <li>续读策略、页眉页脚开关、极简模式（隐藏顶/底栏）、阅读方向、英文按词/按字换行。</li>
+        <li>改动对后续打开的书籍生效；当前书排版改动走锚点换算，不跳章首。</li>
+      </ol>
+      <div class="note"><span class="tag later">后置</span>摇一摇翻页需加速度计硬件，无传感器时该项置灰不参与导航。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w27">
+    <div class="frame">
+      <div class="f-top"><span>字体选择</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="row"><div class="ic">Aa</div><div class="t">内置 24px<div class="sub">系统字体</div></div></div>
+        <div class="row sel"><div class="ic">Aa</div><div class="t">内置 32px<div class="sub">系统字体</div></div></div>
+        <div class="row"><div class="ic">Aa</div><div class="t">宋楷体.bin<div class="sub">外部字体 · 28 KB</div></div></div>
+        <div class="ph" style="height:70px">正文预览：雨光照出了几道压痕</div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选用</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W27 · 字体选择</h3>
+      <ol>
+        <li>内置两档字号 + 外部 `.bin` 字体；<b>OK</b> 选用，下方预览区即时换字体显示样句。</li>
+        <li>外部字体只认 `.bin`，损坏/缺字库的字体标 `!` 不可选。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w28">
+    <div class="frame">
+      <div class="f-top"><span>壁纸 / 屏保</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="grid2">
+          <div class="tile on"><div class="ic">▤</div><span>当前书封面</span></div>
+          <div class="tile"><div class="ic">▢</div><span>纯色留白</span></div>
+          <div class="tile"><div class="ic">◍</div><span>相册图库</span></div>
+          <div class="tile"><div class="ic">✿</div><span>语录卡片</span></div>
+        </div>
+        <div class="ph" style="height:60px">屏保预览（480×800 · 3:5 · BMP）</div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选用</span><span>向左</span><span>向右</span></div>
+    </div>
+    <div class="notes">
+      <h3>W28 · 壁纸 / 屏保选择</h3>
+      <ol>
+        <li>可选：当前书封面、纯色留白、相册图库、语录卡片；选中后下方预览框即时更新。</li>
+        <li>自定义图推荐 BMP 480×800、3:5，≤2 MB；1bpp 下无彩色渐变。</li>
+      </ol>
+      <div class="note"><span class="tag later">后置</span>图库轮播、在线语录/天气壁纸依赖图库通路或联网，V1.3 起评估。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w29">
+    <div class="frame">
+      <div class="f-top"><span>关于本机</span><span>54%</span></div>
+      <div class="f-body">
+        <div class="kv"><span>型号</span><span>X3 复刻版</span></div>
+        <div class="kv"><span>固件版本</span><span>V1.0</span></div>
+        <div class="kv"><span>序列号</span><span>3085E-A7F3-0042</span></div>
+        <div class="kv"><span>法规信息</span><span>›</span></div>
+        <div class="row" style="border:1.5px solid var(--ink)"><div class="t">恢复出厂设置</div><div class="sub">清空书籍与进度</div></div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>确认</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W29 · 关于本机 / 恢复出厂</h3>
+      <ol>
+        <li>展示型号、固件、序列号、法规认证；「恢复出厂」先弹确认页，再要求长按确认才执行。</li>
+        <li>恢复出厂会清除书籍、书签、阅读进度与设置，恢复到首次上电状态。</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 5 状态与故障 ============ -->
+<section class="chapter" id="s5">
+  <h2>5 状态与故障</h2>
+  <p class="desc">休眠屏保、低电、错误页与死机复位——所有异常都必须能读懂，且说明"你的进度没丢"。</p>
+
+  <div class="screen" id="w19">
+    <div class="frame">
+      <div class="f-top"><span>12月17日 周四</span><span>53%</span></div>
+      <div class="f-body" style="align-items:center;justify-content:center;gap:10px;text-align:center">
+        <div style="font-size:30px;font-weight:700">09:59</div>
+        <div class="sub" style="font-size:10px">日出 06:58 · 日落 17:43</div>
+        <div class="panel" style="width:100%">
+          <span>宝安区</span><big>15℃</big><span>阴 · 体感 14℃ · 湿度 82% · 北风 3 级</span>
+        </div>
+        <div class="h-line" style="width:80%"></div>
+        <div style="font-size:11px">他只有两只手，所以只能用心抓住一个人。<br>—— 黑天 ——</div>
+      </div>
+      <div class="f-bar"><span>长按 唤醒</span><span></span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W19 · 休眠 / 壁纸屏保</h3>
+      <ol>
+        <li>超时或按电源键进休眠：先存进度，再屏深睡；唤醒后重绘原页。</li>
+        <li>屏保默认显示时钟 + 当前书 + 进度。</li>
+      </ol>
+      <div class="note"><span class="tag later">后置</span>X3 壁纸的天气、日出日落、定位、语录均依赖联网取数；本项目 V1.x 不做，时钟与续读信息沿用。</div>
+    </div>
+  </div>
+
+  <div class="screen" id="w20">
+    <div class="frame">
+      <div class="f-body" style="align-items:center;justify-content:center;gap:12px;text-align:center">
+        <div class="ph" style="width:80px;height:56px">低电图标</div>
+        <div style="font-size:16px;font-weight:700">电量不足</div>
+        <div style="font-size:11px;color:#777">剩余约 12 分钟阅读时间<br>已自动保存进度</div>
+        <div style="display:flex;gap:10px">
+          <div class="tile" style="padding:8px 14px">继续阅读</div>
+          <div class="tile on" style="padding:8px 14px">立即关机</div>
+        </div>
+      </div>
+      <div class="f-bar"><span>返回</span><span>选择</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W20 · 低电提示</h3>
+      <ol>
+        <li>≤5% 首次提示，给"继续阅读 / 立即关机"两个选项；≤3% 强制存进度后关机，不给选项。</li>
+        <li>充电中状态栏电量图标加闪电标记。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w21">
+    <div class="frame">
+      <div class="f-body" style="align-items:center;justify-content:center">
+        <div class="panel" style="width:92%">
+          <span style="font-weight:700">无法打开这本书</span>
+          <span class="v">ERR-EPUB-03</span>
+          <span style="font-size:10px">文件损坏或格式不被支持</span>
+          <span style="font-size:10px;color:#0a7d3c">当前页面和阅读进度已保留，未做任何改动</span>
+        </div>
+      </div>
+      <div class="f-bar"><span>回原页</span><span>回书架</span><span></span><span></span></div>
+    </div>
+    <div class="notes">
+      <h3>W21 · 错误页</h3>
+      <ol>
+        <li>固定四段结构：发生了什么 → 错误码 → 原因 → 已保护的内容。</li>
+        <li><b>OK</b> 回原页（锚点不动）；<b>BACK</b> 回书架清栈。</li>
+        <li>错误码规范 `ERR-<模块>-<序号>`：FS / BOOK / EPUB / EPD / MEM / PWR。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="screen" id="w22">
+    <div class="frame">
+      <div class="f-body" style="align-items:center;justify-content:center;gap:12px;text-align:center">
+        <div class="ph" style="width:110px;height:90px">Reset 复位孔<br>（侧面小孔）</div>
+        <div style="font-size:12px;line-height:1.6">死机 / 无响应时：<br>1. 戳按 Reset 孔<br>2. 长按电源键重启<br>3. 进度由双槽快照恢复</div>
+      </div>
+      <div class="f-bar"><span>—</span><span>—</span><span>—</span><span>—</span></div>
+    </div>
+    <div class="notes">
+      <h3>W22 · 死机复位与密码清除</h3>
+      <ol>
+        <li>界面卡死：先按 Reset 复位孔，再长按电源键重启；进度不丢。</li>
+        <li>忘记锁屏密码：长按电源键直到出现 "Password cleared"，松开后再长按回主页。</li>
+        <li>充电异常先换充电头/线；仍不充电联系售后，不要自行拆解。</li>
+      </ol>
+      <div class="note">复位孔不是日常按键；日常返回一律走 `BACK` 逻辑键。</div>
+    </div>
+  </div>
+</section>
+
+<p class="pause">线框比例 540×800 · 黑白 1bpp 观感 · 标签文案为板端参考稿，最终以代码实现为准</p>
+
+</div>
+</body>
+</html>
