@@ -1,0 +1,31 @@
+Software Version: Hynitron Touch IC Utility V5.8.5, USB Board Version: V5.21
+
+
+Touch IC Model: CST-836U
+
+
+Configuration File: CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY_tool_new_cfg.txt
+
+Firmware: V10_0x211f_CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY.hex
+
+
+########## Start Time: 2026-06-27 15:13:39.125
+
+
+########## Test Object: Entire Module
+
+Test Items: Set Module ID + Check Module ID + Download Firmware + Test TP
+
+
+ItemFlagLow:0000000000000040
+ItemFlagHigh:0000000000000000
+ResultFlagLow:0000000000000000
+ResultFlagHigh:0000000000000000
+
+Chip UID:	0000000000000000000000
+
+P: 0, F: 0
+
+########## End Time: 2026-06-27 15:13:41.358
+
+

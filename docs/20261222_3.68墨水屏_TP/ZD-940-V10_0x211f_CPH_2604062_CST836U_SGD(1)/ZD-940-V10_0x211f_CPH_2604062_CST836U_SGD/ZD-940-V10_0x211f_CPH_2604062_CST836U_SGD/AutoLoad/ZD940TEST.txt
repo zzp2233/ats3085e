@@ -1,0 +1,322 @@
+#########  自容测试配置文件版本  #########
+
+config_file_version = 30
+
+############ 项目TP基本参数配置 ############
+
+hex_file = V10_0x211f_CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY.hex
+
+//I2C speed: 0=50khz, 1=100khz, 2=200khz, 3=400khz
+i2c_frequncy = 2
+
+//Test start trigger: 0=Manual test, 1=Auto test, 2=SN trigger, 3=Remote Ctrl, 4=GPIO trigger
+test_trigger_type = 1
+
+//SN trigger type: 0=Trigger when SN code longer than the specified, 2=Trigger when equals, 1=trigger by character 'Enter' in SN
+sn_trigger_type = 1
+
+sn_trigger_length = 8
+sn_valid_length_list =
+clear_sn = disable
+set_next_sncursor = disable
+sn_disable_button = disable
+sn_disable_shortcut = disable
+remote_disable_button = disable
+remote_disable_shortcut = disable
+gpio_start_level = 0
+gpio_pass_level = 0
+gpio_fail_level = 0
+download_firmware = enable
+test_tp = enable
+set_module_id = enable
+check_module_id = enable
+module_id = 0x62
+check_ic_model = disable
+chip_type = cst836u
+#boot_force = 
+code_checksum = 0x0000211f
+x_res = 528
+y_res = 792
+key_num = 3
+sensor_num = 36
+cmod_num = 4
+new_836u_code = disable
+rst_pin = enable
+irq_pin = enable
+retest_lower_ratio = enable
+//Verify raw data, diff or touch points
+verify_packet = disable
+fw_version = 0x10
+
+wait_time = 200
+auto_test_sensitivity = 220
+auto_test_interval = 1000
+auto_test_tryboottime = 400
+cp_process_time = 700
+low_power_time = 200
+
+############ 测试命令配置 ############
+
+set_cp1_param = w 15 b6 40 60 20 p
+set_cp2_param = w 15 b6 60 60 20 p
+set_cp3_param = w 15 b6 20 60 30 p
+
+enter_screen_idac_test = w 15 f0 01 p
+wait_idac_done = w 15 f0 p r 15 u8_r p
+read_idac = w 15 33 p r 15 u16_ p
+
+read_cmod = w 15 2b p r 15 u16_r u16_r u16_r u16_r p
+#enter_short_test = 
+read_short = w 15 20 p r 15 x u8_ p
+
+//关闭低功耗模式命令
+disable_low_power = w 15 00 p
+read_lowpower_data = w 15 c0 80 80 20 p
+
+enter_deep_sleep = w 15 a5 03 p
+enter_pin_voltage_test = w 15 b5 03 p
+
+#enter_idle_mode = 
+
+#set_irq_pin_low = 
+#set_irq_pin_high = 
+
+get_fw_version = w 15 a6 p r 15 u8_r p
+#get_project_id = 
+#get_chip_id = 
+
+############# 调试用命令配置 ############
+
+//若要支持中断读上报数据，需要设置enter_read_rawdata命令
+#enter_read_rawdata = 
+read_rawdata = w 15 bf 06 p w 15 2a p r 15 x u16_ p
+
+//若要支持中断读上报数据，需要设置enter_read_diff命令
+#enter_read_diff = 
+read_diff = w 15 bf 07 p w 15 2a p r 15 x u16_ p
+
+//若要支持中断读上报数据，需要设置enter_read_cali命令
+#enter_read_cali = 
+#read_cali = 
+
+//若要支持中断读上报数据，需要设置enter_read_point命令
+#enter_read_point = 
+read_point = w 15 be e0 p w 15 20 p r 15 x u8_i u8_i u8_i u8_i u8_i u8_i u8_i u8_i u8_i u8_i p
+
+################### 测试模式与开关 ###################
+
+##  扫频测试  ##
+EnableSelfTnopScan = disable
+SelfTnopBase=30
+SelfTnopRange=2
+SelfTnopFrame=10
+
+no_redownload_same_bin = enable
+enable_bin_verify = enable
+insert_next_delay = 1
+keep_poweroff_not_test = disable
+write_download_time = disable
+
+## 客户项目编码测试配置 ##
+enable_customercode_test = disable
+customer_code = 00000000000000000000
+
+## 项目ID测试配置 ##
+enable_projectid_test = disable
+project_id = 0
+
+## 测试分组配置 ##
+advanced_deltacp_sort = 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 2 2 2 2 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+
+## 测试节点黑白名单配置 ##
+advanced_node_flag = 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+
+## CP测试阈值 ##
+advanced_cp_base = 15125 18077 23881 23933 24478 24478 24920 23650 21375 22271 22419 21822 21858 21352 15630 12293 11023 11819 17279 17288 16824 16883 16692 16984 14946 14824 14777 15199 15270 15562 9714 8965 5015 18053 4882 6400
+advanced_cp_min_ratio = 6
+advanced_cp_min = 14218 16993 22449 22498 23010 23010 23425 22231 20093 20935 21074 20513 20547 20071 14693 11556 10362 11110 16243 16251 15815 15871 15691 15965 14050 13935 13891 14288 14354 14629 9132 8428 4715 16970 4590 6016
+advanced_cp_max_ratio = 6
+advanced_cp_max = 16032 19161 25313 25368 25946 25946 26415 25069 22657 23607 23764 23131 23169 22633 16567 13030 11684 12528 18315 18325 17833 17895 17693 18003 15842 15713 15663 16110 16186 16495 10296 9502 5315 19136 5174 6784
+
+## DeltaCP测试配置 ##
+advanced_deltacp_base = 10472 12168 16320 16382 16705 16760 17038 16154 14457 15098 15195 14734 14853 14432 10479 8279 7401 7958 11611 11609 11306 11336 11179 11374 10022 9936 9933 10233 10265 10459 6555 6041 3342 12134 3264 4371
+advanced_deltacp_adj_base = 63 73 97 97 97 103 117 106 94 102 102 101 141 173 141 103 63 68 102 102 100 99 111 114 100 96 96 97 156 172 195 49 101 277 97 35
+advanced_deltacp_rel_base = 85 115 99 100 99 100 104 94 95 103 102 96 102 96 126 78 92 107 99 99 99 100 97 101 100 98 96 102 97 101 107 91 27 362 74 133
+
+## 分组1 deltacp配置 ##
+advanced_deltacp_min_sort1 = 5
+advanced_deltacp_max_sort1 = 5
+advanced_deltacp_adj_min_sort1 = 5
+advanced_deltacp_adj_max_sort1 = 5
+advanced_deltacp_rel_min_sort1 = 5
+advanced_deltacp_rel_max_sort1 = 5
+
+## 分组2 deltacp配置 ##
+advanced_deltacp_min_sort2 = 12
+advanced_deltacp_max_sort2 = 20
+advanced_deltacp_adj_min_sort2 = 20
+advanced_deltacp_adj_max_sort2 = 40
+advanced_deltacp_rel_min_sort2 = 20
+advanced_deltacp_rel_max_sort2 = 40
+
+## 分组3 deltacp配置 ##
+advanced_deltacp_min_sort3 = 12
+advanced_deltacp_max_sort3 = 20
+advanced_deltacp_adj_min_sort3 = 7
+advanced_deltacp_adj_max_sort3 = 20
+advanced_deltacp_rel_min_sort3 = 7
+advanced_deltacp_rel_max_sort3 = 20
+
+## 分组4 deltacp配置 ##
+advanced_deltacp_min_sort4 = 12
+advanced_deltacp_max_sort4 = 20
+advanced_deltacp_adj_min_sort4 = 7
+advanced_deltacp_adj_max_sort4 = 20
+advanced_deltacp_rel_min_sort4 = 7
+advanced_deltacp_rel_max_sort4 = 20
+
+## 分组5 deltacp配置 ##
+advanced_deltacp_min_sort5 = 12
+advanced_deltacp_max_sort5 = 20
+advanced_deltacp_adj_min_sort5 = 7
+advanced_deltacp_adj_max_sort5 = 20
+advanced_deltacp_rel_min_sort5 = 7
+advanced_deltacp_rel_max_sort5 = 20
+
+## 分组6 deltacp配置 ##
+advanced_deltacp_min_sort6 = 12
+advanced_deltacp_max_sort6 = 20
+advanced_deltacp_adj_min_sort6 = 7
+advanced_deltacp_adj_max_sort6 = 20
+advanced_deltacp_rel_min_sort6 = 7
+advanced_deltacp_rel_max_sort6 = 20
+
+## CKdiff测试配置 ##
+enable_ckdiff_test = enable
+advanced_ckdiff_base = 221 234 243 244 245 245 244 243 238 239 239 239 238 238 227 214 206 211 231 231 230 230 231 230 225 224 224 225 227 227 194 191 193 235 194 193
+advanced_ckdiff_min_ratio = 5
+advanced_ckdiff_min = 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5
+advanced_ckdiff_max_ratio = 5
+advanced_ckdiff_max = 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5
+
+## Rawdata测试配置 ##
+enable_rawdata_test = disable
+advanced_raw_base = 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+advanced_raw_min_ratio = 8
+advanced_raw_min = 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+advanced_raw_max_ratio = 8
+advanced_raw_max = 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+
+## Diff测试配置 ##
+enable_diffdata_test = disable
+advanced_diff_max_ratio = 15
+advanced_diff_max = 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+advanced_diff_scan_num = 5
+#advanced_diff_max_rms = 
+
+## CMod测试配置 ##
+advanced_cmod_base = 6493 6362 6683 6129
+advanced_cmod_min_ratio = 5
+advanced_cmod_min = 6169 6044 6349 5823
+advanced_cmod_max_ratio = 5
+advanced_cmod_max = 6817 6680 7017 6435
+
+## 短路测试配置 ##
+short_test = disable
+short_min_data = 800
+
+## 画线测试配置 ##
+enable_draw_test = disable
+
+reach_edge_lefttop = 10
+reach_edge_rightbottom = 10
+ignore_edge_lefttop = 30
+ignore_edge_rightbottom = 30
+draw_min_points = 28
+draw_max_slope = 1.00
+
+enable_draw_area1 = disable
+draw_area_min1 = 10
+draw_area_max1 = 30
+//0: Horizontal, 1: Vertical
+draw_area_type1 = 0
+
+enable_draw_area2 = disable
+draw_area_min2 = 50
+draw_area_max2 = 70
+//0: Horizontal, 1: Vertical
+draw_area_type2 = 0
+
+enable_draw_area3 = disable
+draw_area_min3 = 90
+draw_area_max3 = 110
+//0: Horizontal, 1: Vertical
+draw_area_type3 = 0
+
+enable_draw_area4 = disable
+draw_area_min4 = 130
+draw_area_max4 = 150
+//0: Horizontal, 1: Vertical
+draw_area_type4 = 0
+
+enable_draw_area5 = disable
+draw_area_min5 = 170
+draw_area_max5 = 190
+//0: Horizontal, 1: Vertical
+draw_area_type5 = 0
+
+enable_draw_area6 = disable
+draw_area_min6 = 210
+draw_area_max6 = 230
+//0: Horizontal, 1: Vertical
+draw_area_type6 = 0
+
+## 电流测试配置 ##
+enable_current_test = enable
+test_low_power_current = disable
+work_current_min = 0
+//Unit: 0=mA, 1=uA
+work_current_min_unit = 0
+work_current_max = 10
+work_current_max_unit = 0
+standby_current_min = 0
+standby_current_min_unit = 1
+standby_current_max = 10
+standby_current_max_unit = 1
+deepsleep_current_min = 0
+deepsleep_current_min_unit = 1
+deepsleep_current_max = 100
+deepsleep_current_max_unit = 1
+
+## 引脚欠压测试设置 ##
+enable_pin_voltage_test = enable
+irq_pin_voltage_min = 2600
+sda_pin_voltage_min = 2600
+scl_pin_voltage_min = 2600
+rst_pin_voltage_min = 2600
+irq_pin_voltage_max = 3900
+sda_pin_voltage_max = 3900
+scl_pin_voltage_max = 3900
+rst_pin_voltage_max = 3900
+irq_pin_low_level_max = 100
+sda_pin_low_level_max = 100
+scl_pin_low_level_max = 100
+rst_pin_low_level_max = 100
+enable_pin_short_test = enable
+pin_short_value_type = 1
+short_pin_min_resistance = 450000
+short_pin_dropout_voltage = 40
+
+## FPC排线测试配置 ##
+fpc_test = disable
+fpc_min_diff = 2000
+
+## 网络远程测试配置 ##
+network_type = 0
+server_address = 127.0.0.1
+server_port = 1
+client_port = 0
+plc_register_base = 5100
+
+CheckLogAddGuid = 0
+

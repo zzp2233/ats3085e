@@ -1,0 +1,243 @@
+Software Version: Hynitron Touch IC Utility V5.8.5, USB Board Version: V5.21
+
+
+Touch IC Model: CST-836U
+
+
+Configuration File: CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY_tool_new_cfg.txt
+
+Firmware: V10_0x211f_CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY.hex
+
+
+########## Start Time: 2026-06-27 15:15:35.085
+
+
+########## Test Object: Entire Module
+
+Test Items: Set Module ID + Check Module ID + Download Firmware + Test TP
+
+
+############################## Test Item: ======== Set Module ID 
+
+//Writting Module ID passed
+
+
+############################## Test Item: ======== Check Module ID 
+
+Set:62, Get:62
+
+
+
+//Checking Module ID passed
+
+
+############################## Test Item: ======== Reset Pin Test 
+
+//Reset Pin Test passed
+
+
+############################## Test Item: ======== Download Firmware 
+
+Set:211F, Get:211F
+
+//Downloading Firmware passed
+
+
+############################## Test Item: ======== Pin Undervoltage and Overvoltage Test 
+
+RST Pin Low Level Voltage Max Set:100mV, Get:76mV
+
+IRQ Pin Low Level Voltage Max Set:100mV, Get:35mV
+
+SDA Pin Low Level Voltage Max Set:100mV, Get:44mV
+
+SCL Pin Low Level Voltage Max Set:100mV, Get:44mV
+
+IRQ Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2867mV
+
+SDA Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2869mV
+
+SCL Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2870mV
+
+RST Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2856mV
+
+//Pin Undervoltage and Overvoltage Test passed
+
+
+############################## Test Item: ======== Pin Short Test 
+
+SDA Pull Down Voltage:44mV
+
+Pull Down SDA:	RST Pin Dropout Voltage: 1mV (2856-2855)
+
+Pull Down SDA:	IRQ Pin Dropout Voltage:0mV (2867-2867)
+
+Pull Down SDA:	SCL Pin Dropout Voltage: 1mV (2870-2869)
+
+IRQ Pull Down Voltage:35mV
+
+Pull Down IRQ:	RST Pin Dropout Voltage: 1mV (2856-2855)
+
+Pull Down IRQ:	SDA Pin Dropout Voltage: 1mV (2870-2869)
+
+Pull Down IRQ:	SCL Pin Dropout Voltage: 0mV (2870-2870)
+
+SCL Pull Down Voltage:44mV
+
+Pull Down SCL:	RST Pin Dropout Voltage: 1mV (2856-2855)
+
+Pull Down SCL:	IRQ Pin Dropout Voltage:0mV (2867-2867)
+
+Pull Down SCL:	SDA Pin Dropout Voltage: 1mV (2870-2869)
+
+//Pin Short Test passed
+
+
+############################## Test Item: ======== Firmware Version Test 
+
+Set:0x0010, Get:0x0010
+
+//Firmware Version Test passed
+
+
+############################## Test Item: ======== IRQ Pin Test 
+
+//IRQ Pin Test passed
+
+
+############################## Test Item: ======== CMod Test 
+
+======= CMod Data:
+CMod:	6444	6352	6706	6158	
+
+Min CMod Value: 6158, Max CMod Value: 6706, Average Value: 6415, Set Lower Ratio: 20, Set Upper Ratio: 20
+
+//CMod Test passed
+
+
+############################## Test Item: ======== CP Test 
+
+======= CP Data:
+L-Sensor:	15115	23757	24426	24832	21298	22204	21690	15580	11104	17187	16744	16549	15013	14791	15299	9735	5078	4946	
+R-Sensor:	17958	23811	24292	23629	22176	21775	21309	12335	11797	17176	16719	16832	14914	15200	15570	9031	17821	6400	
+
+Fail Sensor:	1L 15115>8132, 1R 17958>7861, 2L 23757>5320, 2R 23811>5778, 3L 24426>9508, 3R 24292>9584, 4L 24832>9354, 4R 23629>9421, 5L 21298>9191, 5R 22176>9270, 6L 22204>9025, 6R 21775>9081, 7L 21690>8849, 7R 21309>8918, 8L 15580>8695, 8R 12335>8760, 9L 11104>8530, 9R 11797>8593, 10L 17187>4355, 10R 17176>4966, 11L 16744>6964, 11R 16719>6394, 12L 16549>10372, 12R 16832>10475, 13L 15013>10210, 13R 14914>10303, 14L 14791>10060, 14R 15200>10138, 15L 15299>9922, 15R 15570>9998, 16L 9735>9727, 17L 5078<5922, 17R 17821>9687, 18L 4946<5809
+
+Min CP Value: 4946, Max CP Value: 24832, Average Value: 16780, Set Lower Ratio: 20, Set Upper Ratio: 30
+
+//CP Test failed
+
+
+############################## Test Item: ======== DeltaCP Deviation Test 
+
+======= DeltaCP Data:
+L-Sensor:	10397	16173	16577	16877	14331	15162	14856	10501	7433	11639	11332	11193	10090	9957	10299	6595	3366	3288	
+R-Sensor:	12106	16203	16641	16082	15068	14769	14368	8293	7998	11610	11335	11381	9962	10248	10480	6093	12090	4413	
+
+======= Diff of DeltaCP Deviation Data:
+L-Sensor:	66	294	126	134	102	117	118	56	13	248	111	40	28	28	34	-12	-55	-55	
+R-Sensor:	100	265	125	122	111	111	109	22	20	204	129	41	25	31	36	-20	62	-40	
+
+Fail Sensor:	1L abs(10397*100/6254-100)>20, 1R abs(12106*100/6041-100)>20, 2L abs(16173*100/4095-100)>20, 2R abs(16203*100/4438-100)>20, 3L abs(16577*100/7310-100)>20, 3R abs(16641*100/7367-100)>20, 4L abs(16877*100/7185-100)>20, 4R abs(16082*100/7236-100)>20, 5L abs(14331*100/7073-100)>20, 5R abs(15068*100/7112-100)>20, 6L abs(15162*100/6960-100)>20, 6R abs(14769*100/6998-100)>20, 7L abs(14856*100/6791-100)>20, 7R abs(14368*100/6872-100)>20, 8L abs(10501*100/6691-100)>20, 8R abs(8293*100/6754-100)>20, 10L abs(11639*100/3336-100)>20, 10R abs(11610*100/3814-100)>20, 11L abs(11332*100/5346-100)>20, 11R abs(11335*100/4933-100)>20, 12L abs(11193*100/7986-100)>20, 12R abs(11381*100/8058-100)>20, 13L abs(10090*100/7862-100)>20, 13R abs(9962*100/7929-100)>20, 14L abs(9957*100/7741-100)>20, 14R abs(10248*100/7804-100)>20, 15L abs(10299*100/7629-100)>20, 15R abs(10480*100/7691-100)>20, 16R abs(6093*100/7591-100)>12, 17L abs(3366*100/7378-100)>12, 17R abs(12090*100/7457-100)>20, 18L abs(3288*100/7264-100)>12, 18R abs(4413*100/7348-100)>12
+
+Max Diff of Deviation: Lower(-55),Upper(294)
+
+Sort1 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort2 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort3 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort4 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort5 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort6 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+
+//DeltaCP Deviation Test failed
+
+
+############################## Test Item: ======== DeltaCP Adjacent Sensors Ratio Test 
+
+======= Adjacent Ratio Data:
+L-Sensor:	64	97	98	117	94	102	141	141	63	102	101	110	101	96	156	195	102	97	
+R-Sensor	74	97	103	106	102	102	173	103	68	102	99	114	97	97	172	50	273	36	
+
+======= Diff of Adjacent Ratio:
+L-Sensor:	-58	73	-3	15	-7	0	39	39	-68	64	53	8	0	-5	54	93	0	-2	
+R-Sensor	-46	61	1	4	0	0	71	1	-61	32	62	12	-4	-4	70	-51	170	-64	
+
+Fail Sensor:	1L abs(64*100/152-100)>20, 1L abs(16173*100/4095-100)>40, 1R abs(74*100/136-100)>20, 1R abs(16203*100/4438-100)>40, 2L abs(97*100/56-100)>40, 2R abs(97*100/60-100)>40, 7R abs(173*100/101-100)>40, 9L abs(63*100/196-100)>20, 9L abs(11639*100/3336-100)>40, 9R abs(68*100/173-100)>20, 9R abs(11610*100/3814-100)>40, 10L abs(102*100/62-100)>40, 11L abs(101*100/66-100)>40, 11R abs(99*100/61-100)>40, 15L abs(156*100/101-100)>40, 15R abs(172*100/101-100)>40, 16L abs(195*100/101-100)>40, 16R abs(50*100/101-100)>20, 16R abs(12090*100/7457-100)>40, 17R abs(273*100/101-100)>40, 18R abs(36*100/98-100)>20, 18R abs(4413*100/7348-100)>20
+
+Max Diff of Adjacent Ratio: Lower(-68),Upper(170)
+
+Sort1 Adjacent Ratio parameters: Set Max Diff Lower(abs): 20, Set Max Diff Upper: 40
+Sort2 Adjacent Ratio parameters: Set Max Diff Lower(abs): 20, Set Max Diff Upper: 40
+Sort3 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort4 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort5 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort6 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+
+//DeltaCP Adjacent Sensors Ratio Test failed
+
+
+############################## Test Item: ======== DeltaCP Relative Sensors Ratio Test 
+
+======= Relative Ratio Data:
+L-Sensor:	85	99	99	104	95	102	103	126	92	100	99	98	101	97	98	108	27	74	
+R-Sensor	116	100	100	95	105	97	96	78	107	99	100	101	98	102	101	92	359	134	
+
+======= Diff of Relative Ratio:
+L-Sensor:	-18	7	0	5	-5	3	5	27	-8	14	-9	-2	2	-3	-2	10	-73	-25	
+R-Sensor	20	-8	0	-5	5	-3	-5	-22	7	-14	8	1	-2	2	1	-9	255	32	
+
+Fail Sensor:	8R abs(78*100/100-100)>18, 8R abs(10501*100/6691-100)>40, 17L abs(27*100/98-100)>18, 17L abs(3366*100/7378-100)>18, 17R abs(359*100/101-100)>40, 18L abs(74*100/98-100)>18, 18L abs(3288*100/7264-100)>18
+
+Max Diff of Relative Ratio: Lower(-73),Upper(255)
+
+Sort1 Relative Ratio parameters: Set Max Diff Lower(abs): 18, Set Max Diff Upper: 40
+Sort2 Relative Ratio parameters: Set Max Diff Lower(abs): 20, Set Max Diff Upper: 40
+Sort3 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort4 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort5 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort6 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+
+//DeltaCP Relative Sensors Ratio Test failed
+
+
+############################## Test Item: ======== CKDiff Test 
+
+======= CKDiff Data:
+L-Sensor:	219	244	244	244	238	237	236	225	205	230	229	229	224	223	226	193	193	194	
+R-Sensor:	233	244	244	242	237	237	238	212	209	230	229	228	223	223	225	190	234	192	
+
+======= Diff of CKDiff Data:
+L-Sensor:	21800	24300	24300	24300	23700	23600	23500	22400	20400	22900	22800	22800	22300	22200	22500	19200	19200	19300	
+R-Sensor:	23200	24300	24300	24100	23600	23600	23700	21100	20800	22900	22800	22700	22200	22200	22400	18900	23300	19100	
+
+Fail Sensor:	1L abs(219*100/1-100)>0, 1R abs(233*100/1-100)>0, 2L abs(244*100/1-100)>0, 2R abs(244*100/1-100)>0, 3L abs(244*100/1-100)>0, 3R abs(244*100/1-100)>0, 4L abs(244*100/1-100)>0, 4R abs(242*100/1-100)>0, 5L abs(238*100/1-100)>0, 5R abs(237*100/1-100)>0, 6L abs(237*100/1-100)>0, 6R abs(237*100/1-100)>0, 7L abs(236*100/1-100)>0, 7R abs(238*100/1-100)>0, 8L abs(225*100/1-100)>0, 8R abs(212*100/1-100)>0, 9L abs(205*100/1-100)>0, 9R abs(209*100/1-100)>0, 10L abs(230*100/1-100)>0, 10R abs(230*100/1-100)>0, 11L abs(229*100/1-100)>0, 11R abs(229*100/1-100)>0, 12L abs(229*100/1-100)>0, 12R abs(228*100/1-100)>0, 13L abs(224*100/1-100)>0, 13R abs(223*100/1-100)>0, 14L abs(223*100/1-100)>0, 14R abs(223*100/1-100)>0, 15L abs(226*100/1-100)>0, 15R abs(225*100/1-100)>0, 16L abs(193*100/1-100)>0, 16R abs(190*100/1-100)>0, 17L abs(193*100/1-100)>0, 17R abs(234*100/1-100)>0, 18L abs(194*100/1-100)>0, 18R abs(192*100/1-100)>0
+
+Max Diff of CKDiff: Lower(0),Upper(24300), Set Max Diff Lower(abs): 10, Set Max Diff Upper: 20
+
+//CKDiff Test failed
+
+
+############################## Test Item: ======== Current Test (Power Consumption) 
+
+Work Set:10mA, Get:6.15mA
+
+//Work Current Test passed
+
+
+DeepSleep Set:100uA, Get:1.71uA
+
+//Deep Sleep Current Test passed
+
+
+ItemFlagLow:000070007E4047C0
+ItemFlagHigh:0000000000000000
+ResultFlagLow:00007000264047C0
+ResultFlagHigh:0000000000000000
+
+Chip UID:	0000000000000000000000
+
+P: 0, F: 1
+
+########## End Time: 2026-06-27 15:15:47.954
+
+

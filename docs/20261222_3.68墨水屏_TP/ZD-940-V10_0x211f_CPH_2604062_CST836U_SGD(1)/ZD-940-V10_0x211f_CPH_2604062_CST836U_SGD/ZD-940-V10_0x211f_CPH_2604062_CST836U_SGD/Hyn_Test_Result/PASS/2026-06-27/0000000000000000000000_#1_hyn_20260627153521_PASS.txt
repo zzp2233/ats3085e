@@ -1,0 +1,233 @@
+Software Version: Hynitron Touch IC Utility V5.8.5, USB Board Version: V5.21
+
+
+Touch IC Model: CST-836U
+
+
+Configuration File: ZD940TEST.txt
+
+Firmware: V10_0x211f_CPH_2604062_CST836U_SGD_ZSZX_ZD-940_XZY.hex
+
+
+########## Start Time: 2026-06-27 15:35:07.109
+
+
+########## Test Object: Entire Module
+
+Test Items: Set Module ID + Check Module ID + Download Firmware + Test TP
+
+
+############################## Test Item: ======== Set Module ID 
+
+//Writting Module ID passed
+
+
+############################## Test Item: ======== Check Module ID 
+
+Set:62, Get:62
+
+
+
+//Checking Module ID passed
+
+
+############################## Test Item: ======== Reset Pin Test 
+
+//Reset Pin Test passed
+
+
+############################## Test Item: ======== Download Firmware 
+
+Set:211F, Get:211F
+
+//Downloading Firmware passed
+
+
+############################## Test Item: ======== Pin Undervoltage and Overvoltage Test 
+
+RST Pin Low Level Voltage Max Set:100mV, Get:76mV
+
+IRQ Pin Low Level Voltage Max Set:100mV, Get:35mV
+
+SDA Pin Low Level Voltage Max Set:100mV, Get:44mV
+
+SCL Pin Low Level Voltage Max Set:100mV, Get:44mV
+
+IRQ Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2868mV
+
+SDA Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2870mV
+
+SCL Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2870mV
+
+RST Pin High Level Voltage Min Set:2600mV, Max Set:3900mV, Get:2855mV
+
+//Pin Undervoltage and Overvoltage Test passed
+
+
+############################## Test Item: ======== Pin Short Test 
+
+SDA Pull Down Voltage:44mV
+
+Pull Down SDA:	RST Pin Dropout Voltage: 0mV (2855-2855)
+
+Pull Down SDA:	IRQ Pin Dropout Voltage:1mV (2868-2867)
+
+Pull Down SDA:	SCL Pin Dropout Voltage: 1mV (2870-2869)
+
+IRQ Pull Down Voltage:35mV
+
+Pull Down IRQ:	RST Pin Dropout Voltage: 0mV (2855-2855)
+
+Pull Down IRQ:	SDA Pin Dropout Voltage: -1mV (2869-2870)
+
+Pull Down IRQ:	SCL Pin Dropout Voltage: 0mV (2870-2870)
+
+SCL Pull Down Voltage:44mV
+
+Pull Down SCL:	RST Pin Dropout Voltage: 0mV (2855-2855)
+
+Pull Down SCL:	IRQ Pin Dropout Voltage:1mV (2868-2867)
+
+Pull Down SCL:	SDA Pin Dropout Voltage: 0mV (2869-2869)
+
+//Pin Short Test passed
+
+
+############################## Test Item: ======== Firmware Version Test 
+
+Set:0x0010, Get:0x0010
+
+//Firmware Version Test passed
+
+
+############################## Test Item: ======== IRQ Pin Test 
+
+//IRQ Pin Test passed
+
+
+############################## Test Item: ======== CMod Test 
+
+======= CMod Data:
+CMod:	6588	6096	6574	6202	
+
+Min CMod Value: 6096, Max CMod Value: 6588, Average Value: 6365, Set Lower Ratio: 5, Set Upper Ratio: 5
+
+//CMod Test passed
+
+
+############################## Test Item: ======== CP Test 
+
+======= CP Data:
+L-Sensor:	15134	24011	24636	25129	21677	22616	22152	15795	10974	17332	16834	16700	14968	14836	15309	9777	4975	4862	
+R-Sensor:	18205	24211	24651	23885	22448	22108	21612	12271	11842	17332	16917	16917	14868	15264	15651	8972	18198	6400	
+
+Min CP Value: 4862, Max CP Value: 25129, Average Value: 16929, Set Lower Ratio: 6, Set Upper Ratio: 6
+
+//CP Test passed
+
+
+############################## Test Item: ======== DeltaCP Deviation Test 
+
+======= DeltaCP Data:
+L-Sensor:	10463	16331	16774	17025	14444	15251	14973	10548	7374	11622	11310	11173	10044	9926	10237	6556	3319	3240	
+R-Sensor:	12178	16458	16724	16123	15168	14811	14444	8325	7959	11622	11320	11387	9979	10206	10479	6015	12148	4384	
+
+======= Diff of DeltaCP Deviation Data:
+L-Sensor:	-1	0	0	-1	-1	0	0	0	-1	0	0	-1	0	-1	-1	0	-1	-1	
+R-Sensor:	0	0	-1	-1	0	0	0	0	0	0	-1	0	0	-1	0	-1	0	0	
+
+Max Diff of Deviation: Lower(-1),Upper(0)
+
+Sort1 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 5, Set Max Diff Upper: 5
+Sort2 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort3 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort4 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort5 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+Sort6 DeltaCP Deviation parameters: Set Max Diff Lower(abs): 12, Set Max Diff Upper: 20
+
+//DeltaCP Deviation Test passed
+
+
+############################## Test Item: ======== DeltaCP Adjacent Sensors Ratio Test 
+
+======= Adjacent Ratio Data:
+L-Sensor:	64	97	98	117	94	101	141	143	63	102	101	111	101	96	156	197	102	97	
+R-Sensor	73	98	103	106	102	102	173	104	68	102	99	114	97	97	174	49	277	36	
+
+======= Diff of Adjacent Ratio:
+L-Sensor:	1	0	1	0	0	-1	0	1	0	0	1	0	1	0	0	1	0	0	
+R-Sensor	0	1	0	0	0	0	0	0	0	0	0	0	1	0	1	0	0	2	
+
+Max Diff of Adjacent Ratio: Lower(-1),Upper(2)
+
+Sort1 Adjacent Ratio parameters: Set Max Diff Lower(abs): 5, Set Max Diff Upper: 5
+Sort2 Adjacent Ratio parameters: Set Max Diff Lower(abs): 20, Set Max Diff Upper: 40
+Sort3 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort4 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort5 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort6 Adjacent Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+
+//DeltaCP Adjacent Sensors Ratio Test passed
+
+
+############################## Test Item: ======== DeltaCP Relative Sensors Ratio Test 
+
+======= Relative Ratio Data:
+L-Sensor:	85	99	100	105	95	102	103	126	92	100	99	98	100	97	97	108	27	73	
+R-Sensor	116	100	99	94	105	97	96	78	107	100	100	101	99	102	102	91	366	135	
+
+======= Diff of Relative Ratio:
+L-Sensor:	0	0	1	0	0	0	0	0	0	1	0	1	0	1	0	0	0	-2	
+R-Sensor	0	0	-1	0	1	1	0	0	0	1	0	0	1	0	0	0	1	1	
+
+Max Diff of Relative Ratio: Lower(-2),Upper(1)
+
+Sort1 Relative Ratio parameters: Set Max Diff Lower(abs): 5, Set Max Diff Upper: 5
+Sort2 Relative Ratio parameters: Set Max Diff Lower(abs): 20, Set Max Diff Upper: 40
+Sort3 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort4 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort5 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+Sort6 Relative Ratio parameters: Set Max Diff Lower(abs): 7, Set Max Diff Upper: 20
+
+//DeltaCP Relative Sensors Ratio Test passed
+
+
+############################## Test Item: ======== CKDiff Test 
+
+======= CKDiff Data:
+L-Sensor:	225	244	245	246	246	240	241	231	212	236	234	233	229	229	230	197	197	197	
+R-Sensor:	238	244	246	245	240	243	246	219	216	236	234	234	229	230	230	194	239	195	
+
+======= Diff of CKDiff Data:
+L-Sensor:	1	0	0	0	3	0	1	1	2	2	1	0	1	2	1	1	2	1	
+R-Sensor:	1	0	0	0	0	1	3	2	2	2	1	1	2	2	1	1	1	1	
+
+Max Diff of CKDiff: Lower(0),Upper(3), Set Max Diff Lower(abs): 5, Set Max Diff Upper: 5
+
+//CKDiff Test passed
+
+
+############################## Test Item: ======== Current Test (Power Consumption) 
+
+Work Set:10mA, Get:6.24mA
+
+//Work Current Test passed
+
+
+DeepSleep Set:100uA, Get:1.71uA
+
+//Deep Sleep Current Test passed
+
+
+ItemFlagLow:000070007E4047C0
+ItemFlagHigh:0000000000000000
+ResultFlagLow:000070007E4047C0
+ResultFlagHigh:0000000000000000
+
+Chip UID:	0000000000000000000000
+
+P: 1, F: 0
+
+########## End Time: 2026-06-27 15:35:21.213
+
+
