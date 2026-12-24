@@ -94,10 +94,18 @@
 
 /* 设备注册名，与应用获取 SPI2 控制器的名称一致。 */
 #define CONFIG_SPI_2_NAME      				"SPI_2"
+#ifdef CONFIG_EPD_SPI3
+#define CONFIG_SPI_3 1
+#else
 #define CONFIG_SPI_3           					0    /* 对应板级设备开关：1配置该实例，0不启用。 */
+#endif
 #define CONFIG_SPI_3_NAME      				"SPI_3"
 
+#ifdef CONFIG_EPD_SPI3
+#define CONFIG_I2CMT_0 0
+#else
 #define CONFIG_I2CMT_0           				1    /* 对应板级设备开关：1配置该实例，0不启用。 */
+#endif
 #define CONFIG_I2CMT_0_NAME      			"I2CMT_0"
 #define CONFIG_I2CMT_1           				1    /* 对应板级设备开关：1配置该实例，0不启用。 */
 #define CONFIG_I2CMT_1_NAME      			"I2CMT_1"
@@ -236,7 +244,11 @@
 #define CONFIG_SPI_2_RXDMA_CHAN  0xff    /* 普通 DMA 配置中 0xff 代表从空闲池申请 RX 通道。 */
 #define CONFIG_SPI_2_DMA_ID    9         /* SPI2 的 PDMA 外设请求槽号，发送和接收方向共用此编号。 */
 
+#ifdef CONFIG_EPD_SPI3
+#define CONFIG_SPI_3_USE_DMA IS_ENABLED(CONFIG_EPD_SPI3_DMA)
+#else
 #define CONFIG_SPI_3_USE_DMA   1    /* 1使用DMA路径，0使用非DMA路径；仅对应实例启用时生效。 */
+#endif
 #define CONFIG_SPI_3_TXDMA_CHAN  0xff
 #define CONFIG_SPI_3_RXDMA_CHAN  0xff    /* DMA通道选择；0xff由驱动申请动态通道。 */
 #define CONFIG_SPI_3_DMA_ID    10

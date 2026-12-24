@@ -2,11 +2,12 @@
 #ifndef EPD_SHELF_H    /* 避免重复声明书架接口。 */
 #define EPD_SHELF_H    /* 标记本翻译单元已经包含书架接口。 */
 
+#include "epd_panel.h"
 #include "epd_se0390nqz02.h"    /* 提供候选阅读状态及其字段定义。 */
 #include <fs/fs.h>              /* 提供 NOR 文件句柄类型。 */
 
 #define SHELF_LIMIT 8              /* 书架目录和进度表最多八条。 */
-#define SHELF_PAGE_BYTES 54000u    /* 一页 540×800 单色点阵恰好 54,000 B。 */
+#define SHELF_PAGE_BYTES EPD_PAGE_BYTES    /* 按有效点阵长度定位，排除控制器补列。 */
 
 /**
  * @brief          查询定帧点阵文件的有效页数。
@@ -54,13 +55,10 @@ int shelf_ui_catalog(unsigned *items);
  */
 const char *shelf_ui_title(unsigned index);
 
-/**
- * @brief          按序号选取 TXT 文件和其身份信息。
- * @param   index  [输入] 1 基书目序号。
- * @param   out    [输出] 非空，接收路径、字节数、书号和散列。
- * @retval         0 成功，-ERANGE 越界，其他负值为目录读取失败。
- */
-int shelf_txt_source(unsigned index, struct epd_reader_status *out);
+/* 书架选择返回 1 表示固定页，0 表示 TXT 或 EPUB，负值表示错误。 */
+int shelf_ui_select(unsigned index, bool resume, struct epd_reader_status *out);
+int shelf_flow_source(unsigned index, struct epd_reader_status *out, bool *epub);
+
 
 /**
  * @brief              校验已打开读源的总长度与 SHA-256。

@@ -20,18 +20,49 @@ target_sources(app PRIVATE system_app_shell.c)
 # 仅 EPD 诊断构建引入驱动与 Shell。
 if(CONFIG_EPD_SE0390NQZ02)
 
+  if(CONFIG_EPD_W52_READER OR
+     (CONFIG_EPD_PDF_SHELF_BOOT AND CONFIG_EPD_SPI3 AND CONFIG_EPD_SPI3_COLUMNS EQUAL 600))
+    target_sources(app PRIVATE epd_native_pdf.c)
+    target_compile_definitions(app PRIVATE EPD_NATIVE_PDF=1)
+  endif()
+
   # 图库 .bin 是离线生成的 540×800 1 bpp 列序数据。构建时转为 C include，作为只读数组内置。
-  set(epd_packed_dir "${APPLICATION_SOURCE_DIR}/../../../docs/20261207_墨水屏/二次元图库/packed")
-  foreach(picture IN ITEMS moon cat train)
-    generate_inc_file_for_target(app "${epd_packed_dir}/${picture}.bin"
-      "${CMAKE_CURRENT_BINARY_DIR}/epd_${picture}.inc")
-  endforeach()
+  if(NOT CONFIG_EPD_SE0368NQW52_PREVIEW AND NOT CONFIG_EPD_SE0368NQW52)
+    set(epd_packed_dir "${APPLICATION_SOURCE_DIR}/../../../docs/20261207_墨水屏/二次元图库/packed")
+    foreach(picture IN ITEMS moon cat train)
+      generate_inc_file_for_target(app "${epd_packed_dir}/${picture}.bin"
+        "${CMAKE_CURRENT_BINARY_DIR}/epd_${picture}.inc")
+    endforeach()
+  endif()
 
   # 生成的 epd_*.inc 位于当前二进制目录，给编译器添加其搜索路径。
   target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
   # 在 EPD 目标内加入书架、页面绘制、长文排版和 UTF-8 解码器。
   target_sources(app PRIVATE epd_se0390nqz02.c epd_se0390nqz02_shell.c epd_shelf.c epd_reader_ui.c epd_txt_page.c epd_reflow.c reader_utf8/reader_utf8.cpp)
+
+  target_sources(app PRIVATE
+    epd_epub.cpp
+    freeink/src/FreeInkBook.cpp
+    freeink/src/epub/ZipCatalog.cpp
+    freeink/src/epub/ImageProbe.cpp
+    freeink/src/epub/XmlSax.cpp
+    freeink/src/epub/PackageParsers.cpp
+    freeink/src/css/Css.cpp
+    freeink/src/layout/ChapterLayout.cpp
+    freeink/src/render/ImageRenderer.cpp
+    freeink/src/text/EntityFilter.cpp
+    freeink/src/text/Hyphenator.cpp
+    freeink/src/vendor/expat_xmlparse.c
+    freeink/src/vendor/expat_xmlrole.c
+    freeink/src/vendor/expat_xmltok.c
+    freeink/src/vendor/miniz_impl.c
+    freeink/src/vendor/pngle_impl.c
+    freeink/src/vendor/tjpgd_impl.c
+    freeink/src/vendor/unibreak_impl.c
+  )
+  target_include_directories(app PRIVATE freeink/include freeink/third_party/expat freeink/third_party/libunibreak freeink/third_party/pngle freeink/third_party/tjpgd)
+  target_compile_definitions(app PRIVATE FREEINK_BOOK_SMALL=1)
 
   # 可选强制链接解码入口，用于量测代码占用。
   option(EPD_UTF8_TRIAL "Link the bounded UTF-8 decoder for resource measurement" OFF)

@@ -26,6 +26,12 @@ int spi_acts_spi2_entry_check(const struct device *dev);
  */
 int spi_acts_spi2_gpio_transceive(const struct device *dev, const uint8_t *tx,
                                   uint8_t *rx, size_t len, uint32_t hz);
+#ifdef CONFIG_EPD_SPI3
+int spi_acts_epd_prepare(const struct device *dev);
+int spi_acts_epd_tx(const struct device *dev, const uint8_t *bytes, size_t length, bool inject_timeout);
+void spi_acts_epd_error(int err);
+void spi_acts_epd_report(const struct device *dev);
+#endif
 struct spi_config;     /* 配置实参采用公共 SPI API 类型，本头只需要指针类型。 */
 struct spi_buf_set;    /* 分段收发通过公共缓冲集合描述两个方向。 */
 

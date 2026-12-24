@@ -191,7 +191,10 @@ static const struct acts_pin_config board_pin_config[] = {
         PIN_MFP_SET(GPIO_60,  SPI_MFP_CFG(MFP_SPI2)),
 #endif
 
-#if IS_ENABLED(CONFIG_SPI_3)
+#ifdef CONFIG_EPD_SPI3
+        PIN_MFP_SET(GPIO_21, SPI_MFP_CFG(MFP_SPI3)),
+        PIN_MFP_SET(GPIO_19, SPI_MFP_CFG(MFP_SPI3)),
+#elif IS_ENABLED(CONFIG_SPI_3)
         /* SPI 片选。 */
         PIN_MFP_SET(GPIO_20,  SPI_MFP_CFG(MFP_SPI3)),
 
@@ -388,6 +391,12 @@ static int board_early_init(const struct device *arg)
 {
     ARG_UNUSED(arg);
 
+#ifdef CONFIG_EPD_SPI3
+    BUILD_ASSERT(MFP_SPI3 == 4);
+    BUILD_ASSERT(!IS_ENABLED(CONFIG_ADCKEY) && !IS_ENABLED(CONFIG_MMC_0) &&
+                 !IS_ENABLED(CONFIG_PANEL) && !IS_ENABLED(CONFIG_SPINAND_3));
+    soc_gpio_output(EPD_CS_GPIO, 1);
+#endif
     /* 按表顺序写入已使能外设的复用及电气属性。 */
     acts_pinmux_setup_pins(board_pin_config, ARRAY_SIZE(board_pin_config));
 
@@ -409,7 +418,10 @@ static int board_early_init(const struct device *arg)
     /* 释放 Bootloader 遗留的 LCD 复用，等 epd init 再由 GPIO 驱动配置六线。
      * 依据 A：CONFIG_GPIO_HIGHZ=0x1000，GPION_CTL(n) 选择引脚控制字，
      * 清除 GPIO_CTL_GPIO_OUTEN(bit6) 和 GPIO_CTL_GPIO_INEN(bit7)，避免开机误发命令。 */
-    const uint8_t lcd_bus[] = { EPD_SDI_GPIO, EPD_CLK_GPIO, EPD_CS_GPIO,
+    const uint8_t lcd_bus[] = { EPD_SDI_GPIO, EPD_CLK_GPIO,
+#ifndef CONFIG_EPD_SPI3
+                                EPD_CS_GPIO,
+#endif
                                 EPD_DC_GPIO, EPD_RST_GPIO, EPD_BUSY_GPIO };
     for(size_t i = 0; i < ARRAY_SIZE(lcd_bus); i++)
     {
@@ -422,7 +434,11 @@ static int board_early_init(const struct device *arg)
 #endif
 
     /* 原屏 PANEL_POWER1 高有效（board.h 的 CONFIG_PANEL_POWER1_GPIO），拉低关闭原屏供电。 */
+#ifdef CONFIG_EPD_SPI3
+    sys_write32(CONFIG_GPIO_HIGHZ, GPION_CTL(18));
+#else
     soc_gpio_output(21, 0);
+#endif
 #endif
 
 #ifdef CONFIG_RTT_CONSOLE

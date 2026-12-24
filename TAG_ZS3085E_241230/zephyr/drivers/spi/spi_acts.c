@@ -430,6 +430,138 @@ static void spi_acts_stop_dma(const struct acts_spi_config *cfg, struct acts_spi
  * @note         阶段 1 配置只读请求 → 2 等待接收写入 → 3 关断接收通道。
  * @note         K_FOREVER 无超时；停止通道后返回启动状态，未独立传播回调错误。
  */
+#ifdef CONFIG_EPD_SPI3
+BUILD_ASSERT(CONFIG_HOSC_CLK_MHZ == 32);
+BUILD_ASSERT(CONFIG_EPD_SPI3_HZ == 4000000 || CONFIG_EPD_SPI3_HZ == 8000000);
+static volatile uint32_t epd_tc_count;
+static struct epd_tx_snapshot {
+    uint32_t elapsed_us, queued, length, ctl, sta, bc, tc;
+} epd_tx_error;
+
+void spi_acts_epd_error(int err)
+{
+    printk("EPD11 SPI3 err=%d elapsed_us=%u queued=%u/%u ctl=%08x sta=%08x bc=%08x tc=%u\n",
+           err, epd_tx_error.elapsed_us, epd_tx_error.queued, epd_tx_error.length,
+           epd_tx_error.ctl, epd_tx_error.sta, epd_tx_error.bc, epd_tx_error.tc);
+}
+static uint8_t epd_dma_params[64] __aligned(4);
+
+static void epd_tx_complete(const struct device *dev, void *arg, uint32_t ch, int event)
+{
+    struct acts_spi_data *data = arg;
+    if (ch == data->txdma_chan && event == 0) {
+        ++epd_tc_count;
+        k_sem_give(&data->dma_sync);
+    }
+}
+
+static uint32_t epd_wire_hz(void)
+{
+    uint32_t reg = sys_read32(CMU_SPI3CLK);
+    if ((reg & 0x30f) != (32000000 / CONFIG_EPD_SPI3_HZ - 1))
+        return 0;
+    return 32000000 / ((reg & 0xf) + 1);
+}
+
+void spi_acts_epd_report(const struct device *dev)
+{
+    const struct acts_spi_config *cfg = DEV_CFG(dev);
+    printk("EPD11 SPI3 request=%u CMU_SPI3CLK=%08x effective=%u ctl=%08x sta=%08x "
+           "pin19=%x pin21=%x pin26=%x DMA_ID=%d channel=%d TC=%u\n",
+           CONFIG_EPD_SPI3_HZ, sys_read32(CMU_SPI3CLK), epd_wire_hz(),
+           cfg->spi->ctrl, cfg->spi->status, sys_read32(GPION_CTL(19)),
+           sys_read32(GPION_CTL(21)), sys_read32(GPION_CTL(26)),
+           cfg->flag_use_dma ? cfg->txdma_id : -1,
+           cfg->flag_use_dma ? DEV_DATA(dev)->txdma_chan : -1, epd_tc_count);
+}
+
+int spi_acts_epd_prepare(const struct device *dev)
+{
+    const struct acts_spi_config *cfg = DEV_CFG(dev);
+    if (cfg->clock_id != CLOCK_ID_SPI3 || (sys_read32(GPION_CTL(21)) & 31) != 4 ||
+        (sys_read32(GPION_CTL(19)) & 31) != 4)
+        return -ENODEV;
+    int err = spi_acts_set_clk(cfg, CONFIG_EPD_SPI3_HZ);
+    if (!err) cfg->spi->ctrl = SPI_CTL_SS; /* Mode 0, eight bits, MSB first. */
+    spi_acts_epd_report(dev);
+    return err ? err : (epd_wire_hz() ? 0 : -EIO);
+}
+
+/* The EPD worker owns this dedicated bus. The public transceive entry rejects SPI3. */
+int spi_acts_epd_tx(const struct device *dev, const uint8_t *bytes, size_t length, bool inject_timeout)
+{
+    const struct acts_spi_config *cfg = DEV_CFG(dev);
+    struct acts_spi_data *data = DEV_DATA(dev);
+    struct acts_spi_controller *spi = cfg->spi;
+    uint32_t hz = epd_wire_hz();
+    if (!hz || cfg->clock_id != CLOCK_ID_SPI3) {
+        epd_tx_error = (struct epd_tx_snapshot){ .length = length, .ctl = spi->ctrl,
+            .sta = spi->status, .bc = spi->bc, .tc = epd_tc_count };
+        acts_reset_peripheral(cfg->reset_id);
+        spi->ctrl = SPI_CTL_SS;
+        return -EIO;
+    }
+    if (!length || length > UINT16_MAX) return -EINVAL;
+
+    uint32_t wire_us = (length * 8u * (32000000u / hz) + 31u) / 32u;
+    uint32_t minimum = k_us_to_cyc_ceil32(wire_us);
+    /* Allow FIFO service gaps and IRQ latency. Record actual margins on the board. */
+    uint32_t budget_us = 3 * wire_us + 5000;
+    uint32_t budget = k_us_to_cyc_ceil32(budget_us);
+    size_t queued = 0;
+    bool dma = cfg->flag_use_dma;
+    int err = 0;
+    spi->status = SPI_STATUS_ERR_MASK;
+    spi->bc = length;
+    if (dma) {
+        /* Commands and LUT parameters may live in XIP. DMA reads them from SRAM. */
+        if (length <= sizeof(epd_dma_params)) {
+            memcpy(epd_dma_params, bytes, length);
+            bytes = epd_dma_params;
+        }
+        k_sem_reset(&data->dma_sync);
+    }
+    uint32_t start = k_cycle_get_32();
+    spi->ctrl = SPI_CTL_TX_FIFO_EN | SPI_CTL_WR_MODE_WRITE |
+                (dma ? SPI_CTL_CLK_SEL_DMA | SPI_CTL_TX_DRQ_EN : 0) |
+                (dma && length < 8 ? SPI_CTL_DMS_SINGLE : 0);
+    if (dma && !inject_timeout) {
+        err = spi_acts_start_dma(cfg, data, data->txdma_chan, (uint8_t *)bytes,
+                                 length, true, epd_tx_complete);
+        if (!err && k_sem_take(&data->dma_sync, K_USEC(budget_us))) err = -ETIMEDOUT;
+        if (!err) queued = length;
+    }
+    while (!err) {
+        uint32_t status = spi->status;
+        uint32_t elapsed = k_cycle_get_32() - start;
+        if (status & SPI_STATUS_ERR_MASK) {
+            err = -EIO;
+        } else if (elapsed >= budget) {
+            err = -ETIMEDOUT;
+        } else if (!dma && queued < length && !(status & SPI_STATUS_TX_FULL) &&
+                   (!inject_timeout || queued < length / 2)) {
+            spi->txdat = bytes[queued++];
+        } else if (queued == length && elapsed >= minimum && (status & SPI_STATUS_TX_EMPTY) &&
+                   !(status & SPI_STATUS_BUSY)) {
+            break;
+        }
+    }
+    if (err) {
+        epd_tx_error = (struct epd_tx_snapshot){ .elapsed_us = k_cyc_to_us_floor32(k_cycle_get_32()-start),
+            .queued = queued, .length = length, .ctl = spi->ctrl, .sta = spi->status,
+            .bc = spi->bc, .tc = epd_tc_count };
+    }
+    if (dma) spi_acts_stop_dma(cfg, data, data->txdma_chan);
+    spi->ctrl = SPI_CTL_SS;
+    if (err) {
+        acts_reset_peripheral(cfg->reset_id);
+        spi->ctrl = SPI_CTL_SS;
+    }
+    return err;
+}
+#endif
+
+
 static int spi_acts_read_data_by_dma(const struct acts_spi_config *cfg, struct acts_spi_data *data, uint8_t *buf,
                                      int32_t len)
 {
@@ -1635,6 +1767,9 @@ static int transceive(const struct device *dev, const struct spi_config *config,
         return 0;
     }
 
+#ifdef CONFIG_EPD_SPI3
+    if (cfg->clock_id == CLOCK_ID_SPI3) return -ENOTSUP;
+#endif
     spi_context_lock(&data->ctx, asynchronous, signal);
 
 #if defined(CONFIG_SOC_SERIES_LEOPARD)
@@ -1931,14 +2066,19 @@ int spi_acts_init(const struct device *dev)
 
         data->txdma_chan = chan;    /* 记录已取得的 TX 物理通道号，发送配置要用这个号码。 */
 
-        chan             = dma_request(data->dma_dev, config->rxdma_chan);
-        if(chan < 0)                /* RX 物理通道申请失败同样终止初始化，此前已执行 TX 申请。 */
+#ifdef CONFIG_EPD_SPI3
+        if (config->clock_id != CLOCK_ID_SPI3)
+#endif
         {
-            LOG_ERR("dma-dev rxchan config err chan=%d\n", config->txdma_chan);
-            return -ENODEV;
-        }
+            chan             = dma_request(data->dma_dev, config->rxdma_chan);
+            if(chan < 0)                /* RX 物理通道申请失败同样终止初始化，此前已执行 TX 申请。 */
+            {
+                LOG_ERR("dma-dev rxchan config err chan=%d\n", config->txdma_chan);
+                return -ENODEV;
+            }
 
-        data->rxdma_chan = chan;    /* 记录已取得的 RX 物理通道号，接收配置与发送通道分别寻址。 */
+            data->rxdma_chan = chan;    /* 记录已取得的 RX 物理通道号，接收配置与发送通道分别寻址。 */
+        }
     }
 
     printk("spi:clkreg=0x%x, dma=%d \n", config->spiclk_reg, config->flag_use_dma);

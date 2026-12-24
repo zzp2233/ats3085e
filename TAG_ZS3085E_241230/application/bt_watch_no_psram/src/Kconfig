@@ -26,9 +26,9 @@ menuconfig BT_MAIN_APP
 
 if BT_MAIN_APP
 
-# DVB 显示排针 GPIO 模拟 SPI 的墨水屏诊断，需要 GPIO、Shell 和唤醒锁，同时排除原显示/触摸/UI 栈。
+# DVB 显示排针 墨水屏诊断，需要 GPIO、Shell 和唤醒锁，同时排除原显示/触摸/UI 栈。
 menuconfig EPD_SE0390NQZ02
-	bool "SE0390NQZ02 diagnostic panel on the DVB display header"
+	bool "EPD diagnostics on the DVB display header"
 
 	# TXT 阅读依赖 NOR 文件系统，书目内容用 TinyCrypt 的 SHA-256 对账。
 	depends on FILE_SYSTEM
@@ -44,6 +44,21 @@ menuconfig EPD_SE0390NQZ02
 	  Use epd_se0390nqz02.conf for the headless UART shell build.
 
 if EPD_SE0390NQZ02
+
+config EPD_SE0368NQW52
+    bool "SE0368NQW52 UC8279 physical panel (GC only)"
+    depends on !EPD_SE0368NQW52_PREVIEW
+    default n
+    help
+      Use the SE0368 vendor sequence, including power on and two white
+      refreshes at initialization. Never connect a 3.9 inch panel here.
+
+config EPD_SE0368NQW52_PREVIEW
+    bool "SE0368NQW52 offline raster preview (no panel commands)"
+    default n
+    help
+      Use the W52 active geometry. The legacy controller, gallery and
+      waveform tables are excluded. Preview cannot commit a displayed page.
 
 # 逐字节片选用于对照波形，默认按整段传输保持 CS 低。
 config EPD_SE0390NQZ02_BYTE_CS
@@ -655,3 +670,30 @@ config MONKEY_TEST
 	help
 	This option enable monkey test
 
+config EPD_SPI3
+    bool "EPD11 SPI3 diagnostic transport"
+    depends on EPD_SE0390NQZ02 && BOARD_ATS3085E_DEV_WATCH_EXT_NOR
+
+if EPD_SPI3
+config EPD_W52_READER
+    bool "W52 mixed bookshelf and native four-page PDF"
+    depends on EPD_SE0368NQW52
+    help
+      Load /NOR:/EPD15/BOOKS.TXT and keep progress separate from the old
+      display. Reserve a PDF work area independent of the SPI transfer size.
+
+config EPD_PDF_SHELF_BOOT
+    bool "Open the reader shelf on boot with panel attached"
+    default n
+
+config EPD_SPI3_HZ
+    int "EPD SPI3 clock request (Hz)"
+    default 4000000
+
+config EPD_SPI3_COLUMNS
+    int "Source columns per TX transaction"
+    default 4
+
+config EPD_SPI3_DMA
+    bool "Use SPI3 TX DMA"
+endif

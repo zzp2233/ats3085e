@@ -10,16 +10,16 @@ from tempfile import TemporaryDirectory
 import pymupdf
 from PIL import Image, __version__ as pillow_version
 
-from epd_reader_pack import HEIGHT, WIDTH, monochrome, pack_fpc_down, sha
+from epd_reader_pack import PANELS, DEFAULT_PANEL, monochrome, pack_fpc_down, sha
 
 VERSION = "1.0"
-FRAME_BYTES = WIDTH * HEIGHT // 8
+FRAME_BYTES = DEFAULT_PANEL.page_bytes
 
 
-def render(page, rect, threshold):
+def render(page, rect, threshold, panel=DEFAULT_PANEL):
     # Coordinates are in the displayed page, including PDF /Rotate. Move the
     # clip origin onto the pixel grid to avoid a spurious extra edge pixel.
-    scale = min(WIDTH / rect.width, HEIGHT / rect.height)
+    scale = min(panel.width / rect.width, panel.height / rect.height)
     z = 2 * scale
     transform = pymupdf.Matrix(z, 0, 0, z, -rect.x0 * z, -rect.y0 * z)
     pix = page.get_pixmap(matrix=transform, clip=rect, colorspace=pymupdf.csGRAY,
@@ -27,13 +27,14 @@ def render(page, rect, threshold):
     gray = Image.frombytes("L", (pix.width, pix.height), pix.samples)
     w = max(1, round(rect.width * scale))
     h = max(1, round(rect.height * scale))
-    x, y = (WIDTH - w) // 2, (HEIGHT - h) // 2
-    canvas = Image.new("L", (WIDTH, HEIGHT), 255)
+    x, y = (panel.width - w) // 2, (panel.height - h) // 2
+    canvas = Image.new("L", (panel.width, panel.height), 255)
     canvas.paste(gray.resize((w, h), Image.Resampling.LANCZOS), (x, y))
     return monochrome(canvas, threshold), [x, y, x + w, y + h]
 
 
 def generate(args, dest):
+    panel = PANELS[getattr(args, "panel", DEFAULT_PANEL.model)]
     source = args.pdf.read_bytes()
     try:
         doc = pymupdf.open(stream=source, filetype="pdf")
@@ -58,11 +59,11 @@ def generate(args, dest):
         with binary.open("wb") as stream:
             for index, rect in enumerate(regions, 1):
                 threshold = args.threshold if index > 1 else args.overview_threshold
-                preview, box = render(page, rect, threshold)
+                preview, box = render(page, rect, threshold, panel)
                 png = dest / f"frame-{index:02d}.png"
                 preview.save(png)
-                data = pack_fpc_down(preview)
-                if len(data) != FRAME_BYTES:
+                data = pack_fpc_down(preview, panel)
+                if len(data) != panel.page_bytes:
                     raise ValueError("Incorrect packed frame length")
                 records.append(dict(frame=index, offset=stream.tell(), pdf_page=args.page,
                                     kind="overview" if index == 1 else "detail",
@@ -76,9 +77,11 @@ def generate(args, dest):
             page_rect_pt=list(page.rect), rotation_deg=page.rotation,
             coordinates="displayed page after rotation, top left, right/down, [x0,y0,x1,y1]",
             conversion="gray 2x, annotations on, Lanczos fit, centered white, gray >= threshold is white",
-            width=WIDTH, height=HEIGHT, packing="FPC down, x then 799-y, MSB first, black=0",
-            frame_bytes=FRAME_BYTES, frames=records, bin=binary.name,
+            width=panel.width, height=panel.height, packing=f"FPC down, x then {panel.height - 1}-y, MSB first, black=0",
+            frame_bytes=panel.page_bytes, frames=records, bin=binary.name,
             bytes=binary.stat().st_size, sha256=sha(binary.read_bytes()))
+        if panel != DEFAULT_PANEL:
+            manifest["panel"] = panel.model
         (dest / "map.json").write_bytes((json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode())
         return manifest
 
@@ -113,6 +116,7 @@ def main():
                         help="displayed points from top left, repeat in reading order")
     parser.add_argument("--threshold", type=int, default=160)
     parser.add_argument("--overview-threshold", type=int, help="defaults to --threshold")
+    parser.add_argument("--panel", choices=PANELS, default=DEFAULT_PANEL.model)
     args = parser.parse_args()
     if args.overview_threshold is None:
         args.overview_threshold = args.threshold

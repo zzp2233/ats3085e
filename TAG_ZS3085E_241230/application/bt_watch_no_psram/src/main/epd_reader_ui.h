@@ -4,11 +4,12 @@
 
 #include "epd_se0390nqz02.h"    /* 提供输入和待执行操作的请求枚举。 */
 
-enum reader_view { VIEW_OFF, VIEW_SHELF, VIEW_PAGE, VIEW_MENU, VIEW_TOC };    /* OFF 未打开，SHELF 书架，PAGE 正文，MENU 阅读菜单，TOC 目录。 */
+enum reader_view { VIEW_OFF, VIEW_SHELF, VIEW_PAGE, VIEW_MENU, VIEW_TOC, VIEW_LINKS };    /* OFF 未打开，SHELF 书架，PAGE 正文，MENU 阅读菜单，TOC 目录，LINKS 链接。 */
 
 struct reader_view_state {
     enum reader_view view;                 /* 候选或已提交的界面类型。 */
     unsigned cursor, count, book_index;    /* cursor 为零基游标，count 为当前可选项数，book_index 为一基书号，0 表示未选。 */
+    bool bitmap;    /* 固定分页书籍使用页码导航。 */
 };
 
 /**

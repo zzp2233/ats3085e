@@ -117,7 +117,17 @@ struct sfile_rx_audit {
 /* 主机内部返回原因：新启动同步后，未发出的设备查询已完成本地回收。 */
 #define SFILE_DEVICE_QUERY_RESTART (-1100)
 
+#ifdef CONFIG_EPD_SPI3
+struct epd_ready_samples {
+    uint32_t us[128];
+    unsigned count, dropped;
+};
+#endif
+
 struct sfile_sender {
+#ifdef CONFIG_EPD_SPI3
+    struct epd_ready_samples *epd_waits;
+#endif
 #if P4_FILE10_PUT
     bool put_file10;
 
@@ -275,6 +285,15 @@ static int sfile_wait_ready(struct sfile_sender *x)
 #endif
 
     /* 阶段 2｜累计等待时间并记录峰值。 */
+#ifdef CONFIG_EPD_SPI3
+    if (x->epd_waits) {
+        struct epd_ready_samples *samples = x->epd_waits;
+        if (samples->count < ARRAY_SIZE(samples->us))
+            samples->us[samples->count++] = waited;
+        else
+            samples->dropped++;
+    }
+#endif
     x->ready_us += waited;                     /* 不论是否成功都计入整个会话的等待开销。 */
 
     /* 上一有效帧为 DATA 才单独累计正文等待时间；总等待已计入 ready_us。 */
@@ -2972,6 +2991,13 @@ static int sfile_run_generated(const struct shell *sh, const char *blocks_arg, c
     /* 阶段 3｜换算正文字节数并启动传输。生成模式每个数据块都是完整的 480 字节。 */
     x.size = (uint32_t)blocks * SFILE_DATA_BYTES;
 
+#ifdef CONFIG_EPD_SPI3
+    static struct epd_ready_samples samples;
+    if (pair && !name && blocks == 32 && !bad_arg) {
+        samples.count = samples.dropped = 0;
+        x.epd_waits = &samples;
+    }
+#endif
     if(pair && !name && blocks > 1u)
     {
         x.pair_tx = k_heap_alloc(&sys_mem_pool, SWAP_BLOCK_SIZE, K_NO_WAIT);
@@ -3023,6 +3049,13 @@ static int sfile_run_generated(const struct shell *sh, const char *blocks_arg, c
         memset(x.pair_tx, 0, SWAP_BLOCK_SIZE);
         k_heap_free(&sys_mem_pool, x.pair_tx);
     }
+#ifdef CONFIG_EPD_SPI3
+    if (x.epd_waits) {
+        shell_print(sh, "EPD11 READY samples=%u dropped=%u ret=%d", samples.count, samples.dropped, ret);
+        for (unsigned i = 0; i < samples.count; ++i)
+            shell_print(sh, "EPD11 wait index=%u us=%u", i, samples.us[i]);
+    }
+#endif
     return ret;
 }
 

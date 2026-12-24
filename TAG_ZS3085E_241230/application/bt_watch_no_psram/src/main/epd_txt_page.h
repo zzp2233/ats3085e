@@ -2,10 +2,19 @@
 #ifndef EPD_TXT_PAGE_H    /* 避免重复声明 TXT 点阵接口。 */
 #define EPD_TXT_PAGE_H    /* 标记本翻译单元已包含该接口。 */
 
+#include "epd_panel.h"
 #include <stdint.h>    /* 提供点阵单字节类型 uint8_t。 */
 
-/* worker 独占的 540 列点阵，每列 800 位、100 字节，按控制器 Source 列序输出。 */
-extern uint8_t epd_txt_frame[540 * 100];
+#include <stddef.h>
+#include <stdbool.h>
+
+struct fs_file_t;
+int epd_glyph_advance(uint32_t scalar);
+int epd_draw_text(struct fs_file_t *font, const uint8_t *bytes, size_t length,
+                  int x, int y, unsigned px, unsigned native_px, bool substitute_missing);
+
+/* worker 独占一页有效区，所有格式共用。 */
+extern uint8_t epd_txt_frame[EPD_PAGE_BYTES];
 
 /**
  * @brief   读取固定 NOR 文本和字库，生成一页有效区点阵。

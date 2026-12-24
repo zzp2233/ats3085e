@@ -1,0 +1,72 @@
+step,command,frame,crc
+10,epd init,-,-
+10,epd ui shelf,shelf,20f276f7
+10,epd ui move,txt_choice,ef849e81
+10,epd ui select,txt1,cee4d439
+10,epd flow next,txt2,8062fac3
+10,epd flow prev,txt1,cee4d439
+10,epd flow next,txt2,8062fac3
+11,epd flow mark,-,-
+11,epd ui shelf,shelf,20f276f7
+11,epd ui select,txt2,8062fac3
+11,epd flow prev,txt1,cee4d439
+11,epd flow back,txt2,8062fac3
+11,epd flow size 24,txt24,e51d8df0
+11,epd flow size 32,txt2,8062fac3
+11,epd reader close,-,-
+12,epd ui shelf,shelf,20f276f7
+12,epd ui move,txt_choice,ef849e81
+12,epd ui move,epub_choice,05ddafb5
+12,epd ui move,epub_start,89c9f172
+12,epd ui select,cover,349147c2
+12,epd flow chapter 2,epub1,34b97e7e
+12,epd flow next,epub2,7cbca93c
+12,epd flow prev,epub1,34b97e7e
+12,epd flow next,epub2,7cbca93c
+12,epd flow mark,-,-
+12,epd reader close,-,-
+12,epd flow resume 2,epub2,7cbca93c
+12,epd flow chapter 3,illustration,c9f83019
+12,epd flow back,epub2,7cbca93c
+12,epd reader close,-,-
+13,epd flow open 3,cover3,9ce39e9f
+13,epd flow chapter 2,mountain1,bc0cb372
+13,epd flow next,mountain2,7cbca93c
+13,epd flow prev,mountain1,bc0cb372
+13,epd reader close,-,-
+14,epd ui shelf,shelf,20f276f7
+14,epd ui move,txt_choice,ef849e81
+14,epd ui move,epub_choice,05ddafb5
+14,epd ui move,epub_start,89c9f172
+14,epd ui move,mountain_choice,7314b370
+14,epd ui move,mountain_start,27c7e79c
+14,epd ui move,pdf_choice,fb964c6a
+14,epd ui move,pdf_start,829fc36e
+14,epd ui select,p1,610b8a1e
+14,epd ui move,p2,bcaa0870
+14,epd reader prev,p1,610b8a1e
+14,epd reader next,p2,bcaa0870
+14,epd ui shelf,pdf_choice,fb964c6a
+14,epd ui select,p2,bcaa0870
+14,epd reader close,-,-
+15,epd pages /NOR:/CM33538.PDF 4 60000,p4,85455c51
+15,epd pages /NOR:/CM33538.PDF 1 60000,p1,610b8a1e
+15,epd pages /NOR:/CM33538.PDF 2 60000,p2,bcaa0870
+15,epd pages /NOR:/CM33538.PDF 3 60000,p3,0000f6f0
+15,epd pages /NOR:/CM33538.PDF 4 60000,p4,85455c51
+15,epd pages /NOR:/CM33538.PDF 3 60000,p3,0000f6f0
+16,epd sleep,-,-
+16,epd init,-,-
+16,epd flow resume 1,txt2,8062fac3
+16,epd reader close,-,-
+16,epd sleep,-,-
+17,epd reader close,-,-
+17,epd reader mode gc,-,-
+17,epd show border,-,-
+17,epd pages /NOR:/CM33538.PDF 4 60000,-,43733d65
+17,epd pages /NOR:/CM33538.PDF 1 60000,-,90770182
+17,epd pages /NOR:/CM33538.PDF 2 60000,-,2a344b82
+17,epd pages /NOR:/CM33538.PDF 3 60000,-,403e015d
+17,epd pages /NOR:/CM33538.PDF 4 60000,-,43733d65
+17,epd pages /NOR:/CM33538.PDF 3 60000,-,403e015d
+17,epd sleep,-,-

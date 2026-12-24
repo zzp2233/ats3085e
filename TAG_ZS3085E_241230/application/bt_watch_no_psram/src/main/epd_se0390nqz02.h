@@ -4,56 +4,57 @@
 #ifndef EPD_SE0390NQZ02_H    /* 头文件保护，避免同一编译单元重复声明。 */
 #define EPD_SE0390NQZ02_H    /* 记录本编译单元已包含公开接口。 */
 
-#include <stdbool.h>    /* 提供状态字段使用的 bool。 */
-#include <stdint.h>     /* 提供页码、字节和计时使用的定宽整数类型。 */
+#include <stdbool.h>         /* 提供状态字段使用的 bool。 */
+#include <stdint.h>          /* 提供页码、字节和计时使用的定宽整数类型。 */
 
 enum epd_request {
-    EPD_INIT,                                                                                /* 复位、初始化并填白旧图 RAM。 */
-    EPD_WHITE,                                                                               /* 用 GC 显示纯白。 */
-    EPD_BLACK,                                                                               /* 用 GC 显示有效区全黑，补齐列仍填白。 */
-    EPD_BORDER,                                                                              /* 用黑边和非对称角标检查方向。 */
-    EPD_CHECKER,                                                                             /* 生成每格 32×32 像素的棋盘。 */
-    EPD_SLEEP,                                                                               /* 让控制器深睡，下次显示前重新初始化。 */
-    EPD_MOON,                                                                                /* 显示内置月下信使点阵。 */
-    EPD_CAT,                                                                                 /* 显示内置鲷鱼烧小猫点阵。 */
-    EPD_TRAIN,                                                                               /* 显示内置暮色电车点阵。 */
-    EPD_BOOK_OPEN,                                                                           /* 从 NOR 打开并以 GC 显示第 1 页。 */
-    EPD_BOOK_NEXT,                                                                           /* 选择当前成功页的下一页，末页拒绝。 */
-    EPD_BOOK_PREV,                                                                           /* 选择当前成功页的上一页，首页拒绝。 */
-    EPD_BOOK_CLOSE,                                                                          /* 确认保存并关闭阅读会话，保留面板图像。 */
-    EPD_BOOK_MODE_GC,                                                                        /* 后续翻页选择 GC。 */
-    EPD_BOOK_MODE_DU,                                                                        /* 后续翻页可选 DU，仍需有效历史且未达限次。 */
-    EPD_BOOK_SINGLE,                                                                         /* 后续实际走 DU 时只写目标图。 */
-    EPD_BOOK_DUAL,                                                                           /* 后续实际走 DU 时先写上一成功页，再写目标页。 */
-    EPD_SHELF_LIST, EPD_SHELF_OPEN, EPD_SHELF_RESUME, EPD_SHELF_SAVE, EPD_SHUTDOWN_CLOSE,    /* LIST 列书架，OPEN 按序号选书，RESUME 恢复最近书，SAVE 保存进度，SHUTDOWN_CLOSE 关机前保存并关闭。 */
-    EPD_TXT_PAGE,                                                                            /* 由固定文件或阅读界面产生 TXT 点阵，随后以 GC 写屏。 */
-    EPD_FLOW_OPEN, EPD_FLOW_NEXT, EPD_FLOW_PREV, EPD_FLOW_CHAPTER, EPD_FLOW_SIZE,            /* OPEN 从头读，NEXT/PREV 相邻翻页，CHAPTER 跳到章首，SIZE 围绕锚点重排。 */
-    EPD_FLOW_BACK, EPD_FLOW_RESUME, EPD_FLOW_TOC, EPD_FLOW_MARK,                             /* BACK 回书签，RESUME 续读，TOC 列目录，MARK 存书签。 */
-    EPD_FLOW_HIT, EPD_FLOW_FIND, EPD_FLOW_STATS, EPD_FLOW_FAULT,                             /* HIT 跳到记录的搜索结果，FIND 扫原文，STATS 报资源，FAULT 运行故障夹具。 */
-    EPD_UI_SHELF, EPD_UI_MOVE, EPD_UI_SELECT, EPD_UI_REDRAW, EPD_UI_STANDBY,                 /* SHELF 显示书架，MOVE 移动或翻页，SELECT 确认，REDRAW 重绘正文，STANDBY 保存后申请待机。 */
-    EPD_REQUEST_COUNT,                                                                       /* 枚举上界，用于校验和数组长度，不可提交执行。 */
+    EPD_INIT,             /* 复位、初始化并填白旧图 RAM。 */
+    EPD_WHITE,            /* 用 GC 显示纯白。 */
+    EPD_BLACK,            /* 用 GC 显示有效区全黑，补齐列仍填白。 */
+    EPD_BORDER,           /* 用黑边和非对称角标检查方向。 */
+    EPD_CHECKER,          /* 生成每格 32×32 像素的棋盘。 */
+    EPD_SLEEP,            /* 让控制器深睡，下次显示前重新初始化。 */
+    EPD_MOON,             /* 显示内置月下信使点阵。 */
+    EPD_CAT,              /* 显示内置鲷鱼烧小猫点阵。 */
+    EPD_TRAIN,            /* 显示内置暮色电车点阵。 */
+    EPD_BOOK_OPEN,        /* 从 NOR 打开并以 GC 显示第 1 页。 */
+    EPD_BOOK_NEXT,        /* 选择当前成功页的下一页，末页拒绝。 */
+    EPD_BOOK_PREV,        /* 选择当前成功页的上一页，首页拒绝。 */
+    EPD_BOOK_CLOSE,       /* 确认保存并关闭阅读会话，保留面板图像。 */
+    EPD_BOOK_MODE_GC,     /* 后续翻页选择 GC。 */
+    EPD_BOOK_MODE_DU,     /* 后续翻页可选 DU，仍需有效历史且未达限次。 */
+    EPD_BOOK_SINGLE,      /* 后续实际走 DU 时只写目标图。 */
+    EPD_BOOK_DUAL,        /* 后续实际走 DU 时先写上一成功页，再写目标页。 */
+    EPD_SHELF_LIST, EPD_SHELF_OPEN, EPD_SHELF_RESUME, EPD_SHELF_SAVE, EPD_SHUTDOWN_CLOSE,
+    EPD_TXT_PAGE,
+#ifdef CONFIG_EPD_SPI3
+    EPD_PROBE, EPD_WIREFRAME, EPD_FAIL_NEXT,
+#endif
+    EPD_FLOW_OPEN, EPD_FLOW_NEXT, EPD_FLOW_PREV, EPD_FLOW_CHAPTER, EPD_FLOW_SIZE,
+    EPD_FLOW_BACK, EPD_FLOW_RESUME, EPD_FLOW_LINK, EPD_FLOW_RETURN, EPD_FLOW_COVER,
+    EPD_FLOW_TOC, EPD_FLOW_MARK, EPD_FLOW_LINKS,
+    EPD_FLOW_HIT, EPD_FLOW_FIND, EPD_FLOW_STATS, EPD_FLOW_FAULT,
+#ifdef EPD_NATIVE_PDF
+    EPD_PDF_RENDER,
+#endif
+    EPD_UI_SHELF, EPD_UI_MOVE, EPD_UI_SELECT, EPD_UI_REDRAW, EPD_UI_STANDBY,
+    EPD_REQUEST_COUNT,    /* 枚举上界，用于校验和数组长度，不可提交执行。 */
 };
 
 #define EPD_BOOK_PATH_SIZE 96    /* 路径缓冲容量，单位字节，包含字符串终止符。 */
 
 /* 阅读线程发布的文件与翻页状态，用于区分本轮偏好和上次显示结果。 */
 struct epd_reader_status {
-    char path[EPD_BOOK_PATH_SIZE];             /* 已显示点阵页的 NOR 路径，空串表示没有该阅读会话。 */
+    char path[EPD_BOOK_PATH_SIZE];             /* path 保存 当前已显示书页的 NOR 路径；空串表示无书。 */
     uint32_t page, pages, du_count;            /* page 是最后成功页码，0 表示未显示；pages 为总页数；du_count 为连续成功 DU 次数。 */
     bool prefer_du, last_du, history_valid;    /* prefer_du 允许优先选 DU；last_du 是末次成功的实际波形；history_valid 表示可沿用旧页历史。 */
     bool dual_frames, last_dual;               /* dual_frames 是后续 DU 的双帧偏好；last_dual 表示末次成功读页实际传了双帧。 */
-    uint32_t id, saved_page;                   /* id 是稳定书号，诊断路径用 0；saved_page 是已确认写盘的页码。 */
-    uint8_t digest[32];                        /* 书目中记录的正文 SHA-256，用于绑定阅读位置与版本。 */
-    bool dirty;                                /* 最近成功页尚未落盘时为 true。 */
-    int save_error;                            /* 最近一次进度保存错误，0 表示无保存错误。 */
+    uint32_t id, saved_page;
+    uint8_t digest[32];
+    bool dirty, ui_bitmap;
+    int save_error;
 };
 
-/**
- * @brief   在关机或重启切断电源前，限时排空并保存阅读进度。
- * @param   无
- * @retval  0 成功或无需保存，负值为状态锁、等待或保存错误。
- * @note    超过等待预算后系统电源流程仍可继续。
- */
 int epd_reader_shutdown(void);
 
 /* 面板运行快照，计时和错误可与阶段名一起用于诊断。 */
@@ -78,17 +79,15 @@ struct epd_status {
 int epd_submit(enum epd_request request);
 
 /**
- * @brief       校验并入队 UI 请求。
- * @param   op  [输入] EPD_UI_SHELF 至 EPD_UI_STANDBY。
- * @retval      0 已排队，-EINVAL 无效，-EBUSY 请求在途或待机限制；其余沿用共享接纳规则。
+ * @brief         检查 NOR 书籍路径并将打开请求交给 worker。
+ * @param   path  [输入] 以空字符终止的书单序号或 /NOR:/ 路径，入队时复制。
+ * @retval        0 表示已排队，-EINVAL 表示路径无效，-ENAMETOOLONG 表示路径太长；其他接纳错误见 epd_submit()。
+ * @note          文件检查、打开和以 GC 显示第一页由 worker 执行。换成另一条路径前先关闭当前书。
  */
+#ifdef EPD_NATIVE_PDF
+int epd_pdf_submit(const char *spec);
+#endif
 int epd_ui_submit(enum epd_request op);
-
-/**
- * @brief         受理书架序号或 NOR 路径的阅读请求。
- * @param   path  [输入] NUL 结束的十进制书架序号或 /NOR:/ 路径，成功入队时复制。
- * @retval        0 已排队，-EINVAL 格式无效，-ERANGE 书架序号越界，-ENAMETOOLONG 路径过长；其余为接纳错误。
- */
 int epd_reader_open(const char *path);
 
 /**

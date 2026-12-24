@@ -5,6 +5,9 @@
 #include "epd_se0390nqz02.h"    /* 提供阅读请求枚举。 */
 #include <fs/fs.h>              /* 提供源文与字库的文件句柄类型。 */
 
+int flow_read_record(const char *path, void *data, size_t size);
+int flow_write_record(const char *path, const void *data, size_t size);
+
 /**
  * @brief   返回当前进度记录的字号。
  * @param   无

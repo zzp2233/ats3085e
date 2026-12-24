@@ -5,6 +5,7 @@
  */
 
 /* Zephyr VFS 与 FatFs 的项目适配层。把打开标志、带前导斜线的卷路径和目录项在两套接口之间转换；介质访问再由 FatFs 的 diskio 接口下沉。 */
+#include <epd_time.h>
 #include <stdio.h>           /* 导入标准输入输出相关类型。 */
 #include <string.h>          /* 提供内存清零和目录项名称复制。 */
 #include <kernel.h>          /* 用内核定长内存池管理 FIL 与 DIR。 */
@@ -277,7 +278,13 @@ static ssize_t fatfs_read(struct fs_file_t *zfp, void *ptr, size_t size)
     unsigned int br;                             /* br：由 FatFs 返回实际读取的字节数。 */
 
     /* 读操作区分库错误与实际传输长度。 */
+#ifdef CONFIG_EPD_SPI3
+    enum epd_time_bucket previous = epd_time_switch(EPD_TIME_NOR);
+#endif
     res = f_read(zfp->filep, ptr, size, &br);    /* 库负责从当前游标读取，br 接收实际长度。 */
+#ifdef CONFIG_EPD_SPI3
+    epd_time_switch(previous);
+#endif
     if(res != FR_OK)                             /* FatFs 未成功完成请求，进入错误处理。 */
     {
         /* 失败时交付负状态，不能把 br 当成本次成功长度。 */

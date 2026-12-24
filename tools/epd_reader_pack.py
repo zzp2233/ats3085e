@@ -1,17 +1,47 @@
-"""Pack UTF-8 prose into 540 x 800, FPC-down pages for the SE0390NQZ02."""
+"""Pack UTF-8 prose into FPC-down monochrome pages for a selected panel."""
 import argparse
 import hashlib
 import json
 import re
+from typing import NamedTuple
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, __version__ as pillow_version
 
 
-# 版面坐标以 FPC 朝下的预览为准。BODY_TOP/BOTTOM 只限制正文，页眉和页码另放。
-WIDTH, HEIGHT = 540, 800
+class Panel(NamedTuple):
+    model: str
+    width: int
+    height: int
+
+    @property
+    def page_bytes(self):
+        return self.width * (self.height // 8)
+
+
+# 读取固件使用的同一份常量。打包器只关心有效区，不生成总线补列。
+def load_panels():
+    header = (Path(__file__).resolve().parents[1] /
+              "TAG_ZS3085E_241230/application/bt_watch_no_psram/src/main/epd_panel.h")
+    values = {}
+    for model, axis, size in re.findall(
+            r"^#define EPD_(SE[A-Z0-9]+)_(WIDTH|HEIGHT)\s+(\d+)$",
+            header.read_text(encoding="utf-8"), re.MULTILINE):
+        values.setdefault(model, {})[axis] = int(size)
+    panels = {}
+    for model, axes in values.items():
+        w, h = axes["WIDTH"], axes["HEIGHT"]
+        if w <= 0 or h <= 0 or h % 8:
+            raise ValueError(f"Invalid panel geometry: {model}")
+        panels[model] = Panel(model, w, h)
+    return panels
+
+
+PANELS = load_panels()
+DEFAULT_PANEL = PANELS["SE0390NQZ02"]
+WIDTH, HEIGHT = DEFAULT_PANEL.width, DEFAULT_PANEL.height  # 兼容旧脚本导入。
 MARGIN, LINE_HEIGHT = 30, 34
-BODY_TOP, BODY_BOTTOM = 125, 735
+BODY_TOP = 125
 # 行首避开闭合标点，行尾避开起始标点；SECTION 用卷内保留的节标题分段。
 NO_START = "，。！？；：、）》】」』”’…％,.!?;:)]"
 NO_END = "（《【「『“‘(["
@@ -32,11 +62,11 @@ def font_at(path, size):
 
 
 # 按字体实测宽度截取最长前缀，再回退处理标点。每次至少消耗一个字符。
-def wrap(text, font):
+def wrap(text, font, panel=DEFAULT_PANEL):
     """Prefer a break that keeps closing punctuation with its preceding glyph."""
     while text:
         end = 1
-        while end < len(text) and font.getlength(text[:end + 1]) <= WIDTH - 2 * MARGIN:
+        while end < len(text) and font.getlength(text[:end + 1]) <= panel.width - 2 * MARGIN:
             end += 1
         if end < len(text):
             fit = end
@@ -49,7 +79,7 @@ def wrap(text, font):
 
 
 # 独立保留章节标题，正文逐段换行后按能容纳的行数分页。后续页沿用同一章节标题。
-def paginate(text, title, body):
+def paginate(text, title, body, panel=DEFAULT_PANEL):
     source = [line.strip() for line in text.splitlines() if line.strip()]
     if source and source[0] == title:
         source.pop(0)
@@ -69,11 +99,11 @@ def paginate(text, title, body):
 
 # 每一节从新页开始。只有标题的节也保留一页。
     pages = []
-    limit = (BODY_BOTTOM - BODY_TOP) // LINE_HEIGHT
+    limit = (panel.height - 65 - BODY_TOP) // LINE_HEIGHT
     for heading, paragraphs in sections:
         lines = []
         for paragraph in paragraphs:
-            lines.extend(wrap("　　" + paragraph, body))
+            lines.extend(wrap("　　" + paragraph, body, panel))
         for start in range(0, max(1, len(lines)), limit):
             pages.append((heading, lines[start:start + limit]))
     return pages
@@ -88,14 +118,14 @@ def split_ending(text):
 
 
 # 逐像素缩小居中文字直到放进左右边距，仍放不下时终止生成。
-def centered(draw, text, y, font_path, size):
+def centered(draw, text, y, font_path, size, panel=DEFAULT_PANEL):
     font = font_at(font_path, size)
-    while font.getlength(text) > WIDTH - 2 * MARGIN and size > 8:
+    while font.getlength(text) > panel.width - 2 * MARGIN and size > 8:
         size -= 1
         font = font_at(font_path, size)
-    if font.getlength(text) > WIDTH - 2 * MARGIN:
+    if font.getlength(text) > panel.width - 2 * MARGIN:
         raise ValueError("Heading too wide: " + text)
-    draw.text((WIDTH // 2, y), text, font=font, fill=0, anchor="mt")
+    draw.text((panel.width // 2, y), text, font=font, fill=0, anchor="mt")
 
 
 def sha(data):
@@ -107,10 +137,10 @@ def monochrome(page, threshold=160):
     return page.point(lambda value: 255 if value >= threshold else 0, mode="1")
 
 
-def pack_fpc_down(page):
-    """Source x, then Gate 799-y, most significant bit first, without a header."""
-    if page.mode != "1" or page.size != (WIDTH, HEIGHT):
-        raise ValueError("Expected a 540 x 800 1-bit preview")
+def pack_fpc_down(page, panel=DEFAULT_PANEL):
+    """Source x, then Gate height-1-y, most significant bit first, without a header."""
+    if page.mode != "1" or page.size != (panel.width, panel.height):
+        raise ValueError(f"Expected a {panel.width} x {panel.height} 1-bit preview")
     return page.transpose(Image.Transpose.FLIP_TOP_BOTTOM).transpose(Image.Transpose.TRANSPOSE).tobytes()
 
 
@@ -120,12 +150,17 @@ def main():
     parser.add_argument("output", type=Path, help="output directory")
     parser.add_argument("--title", help="defaults to the TXT filename without extension")
     parser.add_argument("--font", type=Path, default=DEFAULT_FONT)
+    parser.add_argument("--panel", choices=PANELS, default=DEFAULT_PANEL.model)
     args = parser.parse_args()
+    panel = PANELS[args.panel]
     title = args.title or args.txt.stem
     body = font_at(args.font, 24)
     text, ending = split_ending(args.txt.read_text(encoding="utf-8-sig"))
-    pages = paginate(text, title, body)
+    pages = paginate(text, title, body, panel)
     dest = args.output
+    old = dest / "book.json"
+    if old.exists() and json.loads(old.read_text(encoding="utf-8")).get("panel", DEFAULT_PANEL.model) != panel.model:
+        parser.error("Use a different directory for each panel")
     previews = dest / "preview"
     previews.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
@@ -133,24 +168,24 @@ def main():
 # 点阵先写临时文件。每页单独保存预览和散列，待所有页面成功后再替换最终文件。
     with (dest / "reader.bin.tmp").open("wb") as stream:
         for num, (heading, lines) in enumerate(pages, 1):
-            page = Image.new("L", (WIDTH, HEIGHT), 255)
+            page = Image.new("L", (panel.width, panel.height), 255)
             draw = ImageDraw.Draw(page)
-            centered(draw, title, 28, args.font, 22)
-            draw.line((MARGIN, 66, WIDTH - MARGIN - 1, 66), fill=0)
-            centered(draw, heading, 82, args.font, 27)
+            centered(draw, title, 28, args.font, 22, panel)
+            draw.line((MARGIN, 66, panel.width - MARGIN - 1, 66), fill=0)
+            centered(draw, heading, 82, args.font, 27, panel)
             for row, line in enumerate(lines):
                 draw.text((MARGIN, BODY_TOP + row * LINE_HEIGHT), line, font=body,
                           fill=0, anchor="la")
             if ending and num == len(pages):
-                draw.text((WIDTH - MARGIN, 751), ending, font=body, fill=0, anchor="rt")
-            centered(draw, f"{num} / {len(pages)}", 751, args.font, 19)
+                draw.text((panel.width - MARGIN, panel.height - 49), ending, font=body, fill=0, anchor="rt")
+            centered(draw, f"{num} / {len(pages)}", panel.height - 49, args.font, 19, panel)
             # 灰阶阈值 160 转成单色，黑为 0，白为 1。预览保留观看方向。
             page = monochrome(page)
             image_name = f"page-{num:03d}.png"
             page.save(previews / image_name)
             # 先翻转预览纵轴再转置，使文件外层为 Source 列，内层按 Gate 顺序每八点一字节。
-            # FPC 朝下映射为 (Source, 799−Gate)，每页 540×100 B，无页头。
-            packed = pack_fpc_down(page)
+            # FPC 朝下映射为 (Source, 高度−1−Gate)，逐列打包，无页头。
+            packed = pack_fpc_down(page, panel)
             stream.write(packed)
             digest.update(packed)
             records.append(dict(page=num, section=heading, png="preview/" + image_name,
@@ -161,10 +196,13 @@ def main():
         if re.fullmatch(r"page-\d+\.png", extra.name) and int(extra.stem[5:]) > len(pages):
             extra.unlink()
     # 清单记录生成环境与输入/输出散列，供电脑端对账；板端按 reader.bin 长度计算页数。
-    manifest = dict(title=title, pages=len(pages), bytes=len(pages) * 54000,
+    manifest = dict(title=title, pages=len(pages), bytes=len(pages) * panel.page_bytes,
                     sha256=digest.hexdigest(), txt_sha256=sha(args.txt.read_bytes()),
                     font=args.font.name, font_sha256=sha(args.font.read_bytes()),
                     pillow=pillow_version, freetype=ImageFont.core.freetype2_version, contents=records)
+    if panel != DEFAULT_PANEL:
+        manifest.update(panel=panel.model, width=panel.width, height=panel.height,
+                        frame_bytes=panel.page_bytes)
     (dest / "book.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                     encoding="utf-8")
     print(f"{len(pages)} pages, {manifest['bytes']} bytes, SHA-256 {digest.hexdigest()}")

@@ -390,6 +390,10 @@ static int sensor_bus_xfer(const sensor_dev_t *dev, uint16_t reg, uint8_t *buf, 
 	}
 	
 	if (dev->io.bus_type == BUS_I2C) {
+#ifdef CONFIG_EPD_SPI3
+		if (dev->io.bus_id >= ARRAY_SIZE(i2cmt_dev) || !i2cmt_dev[dev->io.bus_id])
+			return -ENODEV;
+#endif
 		ret = sensor_bus_i2c_xfer(dev, reg, buf, len, rd);
 	} else if (dev->io.bus_type == BUS_SPI) {
 		ret = sensor_bus_spi_xfer(dev, reg, buf, len, rd);
@@ -473,6 +477,10 @@ int sensor_bus_task_start(const sensor_dev_t *dev, sensor_bus_cb_t cb, void *ctx
 	}
 	
 	if (dev->io.bus_type == BUS_I2C) {
+#ifdef CONFIG_EPD_SPI3
+		if (dev->io.bus_id >= ARRAY_SIZE(i2cmt_dev) || !i2cmt_dev[dev->io.bus_id])
+			return -ENODEV;
+#endif
 		ret = sensor_bus_i2c_task_start(dev->io.bus_id, (i2c_task_t*)dev->task, cb, ctx);
 	} else if (dev->io.bus_type == BUS_SPI) {
 		ret = sensor_bus_spi_task_start(dev->io.bus_id, (spi_task_t*)dev->task, cb, ctx);
@@ -490,6 +498,10 @@ int sensor_bus_task_stop(const sensor_dev_t *dev)
 	}
 
 	if (dev->io.bus_type == BUS_I2C) {
+#ifdef CONFIG_EPD_SPI3
+		if (dev->io.bus_id >= ARRAY_SIZE(i2cmt_dev) || !i2cmt_dev[dev->io.bus_id])
+			return -ENODEV;
+#endif
 		ret = sensor_bus_i2c_task_stop(dev->io.bus_id, (i2c_task_t*)dev->task);
 	} else if (dev->io.bus_type == BUS_SPI) {
 		ret = sensor_bus_spi_task_stop(dev->io.bus_id, (spi_task_t*)dev->task);
@@ -528,12 +540,14 @@ static int sensor_bus_init(const struct device *dev)
 	}
 
 	/* get device */
+#ifndef CONFIG_EPD_SPI3
 	i2cmt_dev[0] = (struct device*)device_get_binding("I2CMT_0");
 	if (!i2cmt_dev[0]) {
 		SYS_LOG_ERR("[i2cmt0] get device failed!");
 		//return -1;
 	}
 
+#endif
 	/* get device */
 	i2cmt_dev[1] = (struct device*)device_get_binding("I2CMT_1");
 	if (!i2cmt_dev[1]) {

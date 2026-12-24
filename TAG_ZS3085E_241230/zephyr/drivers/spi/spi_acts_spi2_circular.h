@@ -228,6 +228,9 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
         goto fail;
     }
 
+#ifdef CONFIG_EPD_SPI3
+    printk("EPD11 SPI2 RX channel=%d TX channel=%d\n", spi2_circ.rxch, spi2_circ.txch);
+#endif
     /* 阶段 9｜设置传输时钟与格式。先清 ctx.config，避免同一配置指针命中缓存。
      * spi_acts_configure 为 SPI2 核对时钟回读，失败转统一回收。
      */
