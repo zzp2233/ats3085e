@@ -2,7 +2,10 @@
 
 SET(LIB_NAME freetype)
 SET(ZEPHYR_CURRENT_LIBRARY ${LIB_NAME})
-SET(LIBRARY_OUTPUT_PATH "${CMAKE_CURRENT_LIST_DIR}/../../")
+# Keep the diagnostic build separate from the SDK prebuilt library.
+if(NOT P4_R14_DIAG)
+  SET(LIBRARY_OUTPUT_PATH "${CMAKE_CURRENT_LIST_DIR}/../../")
+endif()
 
 zephyr_include_directories(./)
 zephyr_include_directories(./builds/)

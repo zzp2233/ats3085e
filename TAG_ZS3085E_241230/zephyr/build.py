@@ -670,21 +670,40 @@ def build_zephyr_app_by_keil(board, out_dir, app_dir, app_cfg_p, libname, silent
         sys.exit(1)
 
 # 构造 west build 命令，显式传入板名、应用目录和输出目录。west 通过 CMake 和 Ninja 编译、链接，生成 zephyr.elf、zephyr.map 和 zephyr.bin。
-def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent):
-    build_args = "west build -p auto -b " + board
-    build_args += " -d " + out_dir + "  " + app_dir
+def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent, r14=False):
+    build_args = ["west", "build", "-p", "auto", "-b", board, "-d", out_dir, app_dir]
+    cmake_args = []
     # 只有选中的配置子目录实际提供 prj.conf 时，才通过 -DCONF_FILE 显式指定；其余情况沿用工程配置搜索规则。
     if app_cfg_p != ".":
         cfg_file = os.path.join(app_cfg_p, "prj.conf")
         if os.path.exists(os.path.join(app_dir,cfg_file)) == True:
             if (is_windows()):
                 cfg_file = cfg_file.replace('\\', '/')
-            build_args += " -- " + " -DCONF_FILE=" + cfg_file
+            cmake_args.append("-DCONF_FILE=" + cfg_file)
+
+    env = os.environ.copy()
+    env["ZEPHYR_BASE"] = sdk_root
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if r14:
+        # 使用原 R14 的本机设备配置。源码和日志不保存密钥内容。
+        key = os.environ.get("P4_DEVICE_KEY_FILE") or os.path.join(
+            os.path.dirname(sdk_root_parent), ".local", "p4_local_direct", "device_key.bin")
+        if not os.path.isfile(key) or not 1 <= os.path.getsize(key) <= 128:
+            sys.exit("R14 requires a local P4_DEVICE_KEY_FILE (1-128 raw bytes). "
+                     "Use --standard for the original SDK build.")
+        cache_dir = os.path.join(out_dir, ".cache").replace(os.sep, "/")
+        cmake_args.extend([
+            "-DUSER_CACHE_DIR=" + cache_dir,
+            "-DP4_R14_DIAG=ON", "-DP4_READER=ON", "-DP4_LOCAL_UPLOAD=ON",
+            "-DP4_LOCAL_FAULT_TEST=ON",
+            "-DP4_DEVICE_KEY_FILE=" + os.path.abspath(key).replace(os.sep, "/"),
+        ])
+    if cmake_args:
+        build_args.extend(["--"] + cmake_args)
 
     # 在 SDK 的 zephyr 工作目录执行，编译失败时终止脚本，避免进入常规打包路径。
-    os.chdir(sdk_root)
-    print("\n bulid cmd:%s \n\n" %(build_args))
-    ret = os.system(build_args)
+    print("Build:", subprocess.list2cmdline(build_args), flush=True)
+    ret = subprocess.call(build_args, cwd=sdk_root, env=env)
     if ret != 0:
         print("\n bulid error\n")
         sys.exit(1)
@@ -716,6 +735,8 @@ def main(argv):
     parser.add_argument('-u', dest="test", help="build test, default build applicaction", action="store_true", required=False)
     parser.add_argument('-k', dest="bkeil", help="build by keil, default by gcc ", action="store_true", required=False)
 
+    parser.add_argument('--standard', action="store_true",
+                        help="use the original SDK build instead of P4 R14 on the reader board")
     print("build")
     args = parser.parse_args()
 
@@ -807,7 +828,15 @@ def main(argv):
 
     # outdir 属于所选应用，每个板型在其下有独立输出目录。-c 在这里清理整个应用的 outdir。
     sdk_out = os.path.join(application_path, "outdir")
-    sdk_build = os.path.join(sdk_out, board_conf)
+    # R14 使用独立目录，避免普通版已有的 CMake 缓存以及仅打包时的旧镜像。
+    r14 = (not (args.standard or args.sample or args.test or args.bkeil)
+           and application == "bt_watch_no_psram" and not sub_app and not app_conf
+           and board_conf == "ats3085e_dev_watch_ext_nor")
+    sdk_build = os.path.join(sdk_out, board_conf + ("_r14" if r14 else ""))
+    if r14:
+        print("P4 R14 DIAG | DATA 8 MHz | PAIR 4 MHz | clock default OFF | private firmware")
+        if args.pack and not os.path.isfile(os.path.join(sdk_build, "zephyr", "zephyr.bin")):
+            sys.exit("Build R14 before using pack-only mode.")
     if args.clear == True:
         print("\n Clean build out=%s \n\n"  %(sdk_out))
         if os.path.exists(sdk_out) == True:
@@ -840,7 +869,7 @@ def main(argv):
         if args.bkeil == True:
             build_zephyr_app_by_keil(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent)
         else:
-            build_zephyr_app_by_gcc(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent)
+            build_zephyr_app_by_gcc(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent, r14)
 
     # 使用同一应用、板型及输出目录，保证打包函数从这一轮指定的位置取输入。
     build_firmware(board_conf, sdk_build, board_conf_path, application_path, os.path.join(application_path, application_cfg_reldir))
