@@ -783,7 +783,7 @@ static int shell_spi2swapblock2(const struct shell *sh, size_t argc, char *argv[
 #endif
 #include "spi_link_p4.h"    /* 诊断资源构建从这里接入板端录音上传状态机。 */
 /* 仅离线 SHA 诊断构建引入验源和熵源命令。实际入口按下方 Shell 表注册。 */
-#if P4_SHA_OFFLINE
+#if P4_SHA_OFFLINE && !P4_READER
 #include "p4_sha_shell.h"
 #endif
 #endif
@@ -2975,13 +2975,24 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
         SHELL_CMD(p4upload, NULL, "Upload embedded M4A [14-digit test localFileId]; reuse ID on retry", shell_p4upload),
 #endif
 #ifdef P4_LOCAL_UPLOAD
-#if P4_SHA_OFFLINE
+#if P4_SHA_OFFLINE && !P4_READER
         SHELL_CMD(p4sha, NULL, "Offline NOR/SHA <file> <manifest> <sw|hw|no-channel|timeout|contend|kat>", shell_p4sha),
 #endif
         /* 从 NOR 读取录音和清单后走正式 P4 上传。不同构建可另注册短样本和离线校验。 */
+#if P4_R14_DIAG
+        SHELL_CMD(p4gapdump, NULL, "Print 503 PUT evidence after P4 FILE result", shell_p4gapdump),
+        SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path> [--packed4|--packed8|--packed8-first-ready|--packed8-first-ready-burst]", shell_p4uploadfile),
+#if P4_FILE10_PACKED_SHORT
+        SHELL_CMD(p4clock, NULL, "R14 cumulative clock counters", shell_p4clock),
+        SHELL_CMD(p4packed, NULL, "R14 default OFF, ready=ready-off (R13 ready was 1s), only ready-1s enables 1s: 8 <full|ready|ready-off|ready-1s|burst> or <4|8> <first|tail|groups> [crc]", shell_p4packed),
+#endif
+#elif P4_READER
+        SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path>", shell_p4uploadfile),
+#else
         SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path> [--group200]", shell_p4uploadfile),
 #if P4_FILE10_PACKED_SHORT
         SHELL_CMD(p4packed, NULL, "P4 FILE10 offline: <4|12.8> <first|tail|groups> [crc]", shell_p4packed),
+#endif
 #endif
 #endif
 

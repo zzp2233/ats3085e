@@ -39,20 +39,26 @@
 #if P4_FILE10_PUT
         /* 本地命令选择的 PUT 注入类型。fired 在同一次 P4 上传的多次请求之间保留。 */
         enum p4_file10_test file10_test;
+#if P4_R14_DIAG
+        uint16_t pp_flags;
+#endif
         bool file10_test_fired;
 #if P4_FILE10_PACKED_REAL
         /* 本地 PUT 的 DATA SCK 请求值，单位 Hz。控制帧仍按 PAIR 节拍发送。 */
         uint32_t file10_hz;
+#if P4_R14_DIAG
+        struct p4_wait_log *wait_log;
+#endif
 #endif
 #endif
         char *response;                 /* 由业务层提供的响应收集空间。 */
         unsigned int capacity, used;    /* 容量与已按连续偏移接收的字节数。 */
         bool response_error;            /* 回调发现乱序、重复、越界时置位。 */
 #if defined(P4_EMBEDDED_VALIDATION) || defined(P4_LOCAL_FAULT_TEST)
-        struct p4_fault fault;          /* 当前命令的故障配置及一次性触发记录。 */
-#endif
 #ifdef P4_LOCAL_FAULT_TEST
         bool pause_after_part;          /* 服务端确认首段后，留出手动重启窗口。 */
+#endif
+        struct p4_fault fault;          /* 当前命令的故障配置及一次性触发记录。 */
 #endif
 #ifdef P4_EMBEDDED_VALIDATION
         bool radio_sent;                /* 避免结果不明确时重复要求从机断开射频。 */
@@ -78,12 +84,12 @@
  * @retval        无。
  * @note          使用的是 SDK 的栈水位统计；未启用相应配置时无输出。
  */
+#if !P4_R14_DIAG
 static void p4_spi_stack(struct p4_spi_context *c, const char *stage)
 {
     /* 两个栈统计选项均开启时才查询当前线程的剩余栈，查询成功才按 stage 打印；上传流程不依赖此诊断结果。 */
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
     size_t unused;    /* unused：在当前任务栈中仍未使用的字节数。 */
-
     /* 只有内核成功返回剩余栈字节数才打印。 */
     if(!k_thread_stack_space_get(k_current_get(), &unused))
     {
@@ -94,6 +100,7 @@ static void p4_spi_stack(struct p4_spi_context *c, const char *stage)
     (void)stage;      /* 未配置水位检测时无需访问运行线程。 */
 #endif
 }
+#endif
 
 /**
  * @brief           将一页响应按连续偏移放入 P4 响应缓冲。
@@ -284,9 +291,37 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
         x->file10_frames = (uint8_t (*)[SWAP_BLOCK_SIZE])response;
         http->group_blocks = SFILE_GROUP;
         x->file10_test = c->file10_test;
+#if P4_R14_DIAG
+        BUILD_ASSERT(P4_RESPONSE_MAX >= SFILE10_SLOTS * SWAP_BLOCK_SIZE + sizeof(struct p4pp_host));
+        BUILD_ASSERT((offsetof(struct p4_work, response) + SFILE10_SLOTS * SWAP_BLOCK_SIZE) %
+                     __alignof__(struct p4pp_host) == 0);
+        if(length > SFILE_GROUP * SFILE_DATA_BYTES)
+        {
+            if(c->pp_flags && capacity < SFILE10_SLOTS * SWAP_BLOCK_SIZE + sizeof(struct p4pp_host))
+                return P4_ERR_LOCAL;
+            x->pp_flags = c->pp_flags;
+        }
+#endif
         x->file10_test_fired = c->file10_test_fired;
 #if P4_FILE10_PACKED_REAL
         x->file10_hz = c->file10_hz;
+#if P4_R14_DIAG
+        if(c->wait_log && length == P4_GAP_FILE_BYTES && record->size == length &&
+           record->sha256 && !strcmp(record->sha256,
+               "60312131e2e89128a77e03aa2b19e2a3f6f4144fe48be57a3320304595de2631") &&
+           !strncmp(spec, "PUT\nhttps://", 12) && !c->pp_flags && p4_wait_rate(x->file10_hz))
+        {
+            x->wait_log = c->wait_log;
+            /* The command owns the allocation and the selected mode.
+             * Neither half of the last attempt is a retry accumulator. */
+            const bool candidate = x->wait_log->candidate;
+            const bool burst = x->wait_log->burst;
+            memset(p4_wait_static, 0, sizeof(p4_wait_static));
+            memset(x->wait_log, 0, sizeof(*x->wait_log));
+            x->wait_log->candidate = candidate;
+            x->wait_log->burst = burst;
+        }
+#endif
 #endif
     }
 #endif
@@ -362,11 +397,47 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
         ret = -EBADMSG;                  /* 即使传输返回正常，也必须收到所有声明的响应页。 */
     }
 
+#if P4_R14_DIAG
+    if(c->wait_log && x->put_file10)
+    {
+        struct p4_wait_log *d = x->wait_log;
+        const bool ok = !ret && !c->source.failed && !c->response_error &&
+                        !http->link_failed && !http->transport_fault &&
+                        !http->wire_status && *http_code >= 200 && *http_code < 300;
+        const char *stage = ok ? "OK" : c->source.failed ? "SOURCE" :
+            c->response_error ? "RESPONSE" : http->transport_fault || http->link_failed ? "LINK" :
+            http->wire_status == SFILE_SEND_FAILED ? "PEER_SEND" :
+            http->wire_status == SFILE_HTTP_FAILED ? "PEER_HTTP" :
+            d && d->control_error ? "GROUP_END" : ret ? "TRANSFER" : "HTTP";
+        ++p4_put.attempts;
+        if(ok)
+            p4_put.success = x->tid;
+        else if(!p4_put.first_failed)
+            p4_put.first_failed = x->tid;
+        p4_put.wait_tid = d ? x->tid : 0;
+        if(d)
+        {
+            d->tid = x->tid;
+            d->put_error = ret;
+            x->wait_log = NULL;
+        }
+        /* Only the peer knows HTTPS sent. Count confirmed groups separately
+         * from completed ten-slot DATA batches (neither includes repairs). */
+        shell_print(c->shell, "P4R PUT n=%u tid=%u tracked=%u stage=%s ret=%d wire=%u http=%u",
+                    p4_put.attempts, x->tid, d != NULL, stage, ret, http->wire_status, *http_code);
+        shell_print(c->shell, "P4R BYTES tid=%u packed=%u acked=%u control=%d g=%u",
+                    x->tid, x->file10_credits * SFILE10_SLOTS * SFILE_DATA_BYTES,
+                    MIN(x->size, x->groups * SFILE_GROUP * SFILE_DATA_BYTES),
+                    d ? d->control_error : 0, d ? d->error_group : 0);
+    }
+#endif
     shell_print(c->shell, "P4 HTTP http=%u bytes=%u complete=%u link_failed=%u ret=%d", *http_code, *received,
                 http->response_complete, http->link_failed, ret);
 
     /* 在 HTTP 会话退出后观察实际 Shell 栈余量。 */
+#if !P4_R14_DIAG
     p4_spi_stack(c, "HTTP");
+#endif
 
     /* 只有链路正常且明确来自对端网络阶段的故障才可能重试。READY 超时、CRC 错及恢复过的链路均结束本次任务。 */
     if(c->source.failed)
@@ -540,7 +611,9 @@ static int p4_spi_query_device(void *context, char imei[16], uint32_t *utc, bool
     /* 原始 IMEI 没有终止符，复制十五字节后在本地补零。 */
     imei[15] = 0;
     shell_print(c->shell, "P4 DEVICE utc=%u imei_suffix=%.4s", *utc, imei + 11);
+#if !P4_R14_DIAG
     p4_spi_stack(c, "DEVICE");                    /* 在设备查询结束而接近签名路径时记录栈余量。 */
+#endif
     return 0;                                     /* IMEI 和 UTC 已取出，内容格式由签名方再校验。 */
 }
 
@@ -594,7 +667,14 @@ static int p4_spi_random(void *context, uint8_t *out, unsigned int size)
     /* 接口使用硬件随机源，长度必须为正的八字节倍数。
      * 随机源为芯片全局 SE，当前上传上下文不参与取数。 */
     (void)context;
+#if P4_R14_DIAG
+    const int ret = sfile_entropy_fill(out, size);
+    if(ret)
+        printk("P4 ENTROPY kind=nonce raw_rc=%d\n", ret);
+    return ret;    /* 随机数来源与 TLS 种子共用 SE 的互斥和采样时限。 */
+#else
     return sfile_entropy_fill(out, size);    /* 随机数来源与 TLS 种子共用 SE 的互斥和采样时限。 */
+#endif
 }
 
 /**
@@ -610,6 +690,10 @@ static void p4_spi_event(void *context, const char *stage, int code, uint32_t va
     /* 只记录传入的阶段、码和值，含义由触发点决定。 */
     struct p4_spi_context *c = context;    /* c：由回调上下文定位当前命令的输出端。 */
 
+#if P4_R14_DIAG
+    if(c->wait_log && !strcmp(stage, "RETRY_INIT"))
+        p4_put.retried = true;
+#endif
     shell_print(c->shell, "P4 STAGE %s code=%d value=%u", stage, code, value);
 }
 

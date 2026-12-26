@@ -4,7 +4,11 @@
 #endif
 
 /* 保留完整请求规格，避免与解析中的服务器响应共用缓存。 */
+#if P4_R14_DIAG
+#define p4_local_spec r11_storage.spec
+#else
 static char p4_local_spec[P4_SPEC_MAX + 1];
+#endif
 
 /* 本地上传、短样本和离线 SHA 共用此锁，防止同一套上传工作区被交叉使用。 */
 static K_MUTEX_DEFINE(p4_local_lock);
@@ -46,6 +50,9 @@ static int p4_local_init_progress(void *context, uint32_t uploaded, uint32_t con
     return 0;
 }
 
+#if P4_R14_DIAG
+#include "p4_r14_shell.h"
+#else
 #if P4_FILE10_PACKED_SHORT
 /**
  * @brief         执行 app p4packed，使用 NOR 文件前缀验证 4 MHz 或 12.8 MHz 的短样本。
@@ -150,6 +157,7 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
     bool rate_arg = false;
 #if P4_FILE10_PACKED_REAL
     uint32_t packed_hz = P4_FILE10_DATA_HZ;
+#if !P4_READER
     if(argc == 4u)
     {
         if(!strcmp(argv[3], "--packed4"))
@@ -161,8 +169,10 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
             rate_arg = true;
     }
 #endif
+#endif
 #if P4_FILE10_PUT
     enum p4_file10_test file10_test = P4_FILE10_NORMAL;
+#if !P4_READER
     if(argc == 4u)
     {
         if(!strcmp(argv[3], "--file10-crc"))
@@ -172,6 +182,7 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
         else if(!strcmp(argv[3], "--file10-stall"))
             file10_test = P4_FILE10_STALL;
     }
+#endif
     file10_test_arg = file10_test != P4_FILE10_NORMAL;
     if(group200)
     {
@@ -321,3 +332,4 @@ release:
     k_mutex_unlock(&p4_local_lock);
     return ret;
 }
+#endif

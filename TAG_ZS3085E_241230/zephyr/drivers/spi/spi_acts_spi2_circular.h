@@ -7,6 +7,12 @@
 
 /* 一次硬件片选下交换 512 个字节，MOSI 和 MISO 共用时钟。文件 DATA 的有效正文最多为其中的 480 字节。 */
 #define SPI2_CIRC_BYTES 512u
+#include "r11_frame.h"
+#if P4_R14_DIAG
+struct r11_frame *r11_active;
+#else
+#define r11_active NULL
+#endif
 
 /* 接收区含两个等长槽，第二个槽末尾触发硬件重载。 */
 #define SPI2_CIRC_RING_BYTES (2u * SPI2_CIRC_BYTES)
@@ -321,7 +327,7 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
     /* 放行接收 DMA 请求，让随后到达的字节进入当前环槽。 */
     spi->ctrl |= SPI_CTL_RX_DRQ_EN;
 
-    printk("SPI11 DMA open rx_reload=1 ring=1024 tx_finite=512 rxch=%d txch=%d rev=11c-reload\n", spi2_circ.rxch,
+    printk("SPI11 DMA open rx_reload=1 ring=1024 tx_finite=512 rxch=%d txch=%d rev=11c-r5\n", spi2_circ.rxch,
            spi2_circ.txch);
 
     return 0;
@@ -350,6 +356,9 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     struct acts_spi_controller *spi;
 
     /* ts 接收 dma_get_status 的 TX 快照，其中 busy 与原始余量共同判定是否停稳。 */
+    struct r11_frame *const trace = r11_active;
+    if(trace)
+        trace->t[0] = k_cycle_get_32();
     struct dma_status ts = {0};
 
     /* start 计整帧周期，status 为 SPI 状态；mask 筛选本 RX 通道，pending 为实读事件，
@@ -360,6 +369,7 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
 
     /* reload_start 记首次观察到 B 槽可能重载的周期，后续轮询沿用这一起点。 */
     uint32_t reload_start = 0;
+    uint32_t elapsed = 0, previous = 0, polls = 0;
 
     /* checking_reload 区分尚未计时与正在等待环尾恢复，避免反复重开 20 µs 宽限。 */
     bool checking_reload  = false;
@@ -431,7 +441,11 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     /* 阶段 3｜装载有限发送块。先复制 TX 到内部 SRAM，再配置固定 SPI2_CIRC_BYTES 的单次通道。
      * 检查 TX 的 DMA_CTL_RELOAD 已清，防止重载带来额外时钟；配置或回读失败都在拉低片选前退出。
      */
+    if(trace)
+        trace->t[1] = k_cycle_get_32();
     memcpy(spi2_dma_tx, tx, SPI2_CIRC_BYTES);
+    if(trace)
+        trace->t[2] = k_cycle_get_32();
     stage = "TX_CONFIG";
     ret   = spi2_dma_config_channel(spi2_circ.dma, spi, spi2_circ.txch, true, SPI2_CIRC_BYTES);
     if(ret)                      /* 有限 TX 描述下发失败时保留原错误并进 fail，本帧尚未拉低片选。 */
@@ -439,6 +453,8 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
         goto fail;
     }
 
+    if(trace)
+        trace->t[3] = k_cycle_get_32();
     stage = "TX_MODE";
 
     /* TX 的 CTL 若也置位 RELOAD，会在 512 字节后继续请求发送；报 -EIO，停止本次会话。 */
@@ -464,6 +480,10 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
 
     /* 打开 TX DMA 请求并选全双工模式，由有限发送触发这一帧时钟。 */
     spi->ctrl |= SPI_CTL_TX_DRQ_EN | SPI_CTL_WR_MODE_READ_WRITE;
+    if(trace) {
+        trace->t[4] = trace->last_poll = start;
+        trace->longest_poll = 0;
+    }
 
     /* 阶段 5｜轮询 DMA 和线路。同一次循环采 TX busy、两路原始 RC、RX START、HF/TC 与 SPI_STATUS。
      * 错槽事件、FIFO 错误、TX 提前停止都会结束本帧。环尾仅按 SPI2_CIRC_RELOAD_GRACE_US 给重载瞬态 20 µs；
@@ -498,7 +518,9 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
         /* SPI 错误状态置位，或 RX 收到本槽预期之外的 HF/TC，都按错帧处理。 */
         if((status & SPI_STATUS_ERR_MASK) || (pending & ~expected))
         {
-            stage = "RX_STATE";
+            stage = (status & SPI_STATUS_ERR_MASK) ? "RX_HW" : "RX_EVENT";
+            if(checking_reload)
+                elapsed = k_cycle_get_32() - reload_start;
             ret   = -EIO;
             break;
         }
@@ -510,7 +532,7 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
         {
             if(!slot || !(sys_read32(SPI2_DMA_REG(spi2_circ.rxch, 0)) & SPI2_CIRC_RELOAD))
             {
-                stage = "RX_STATE";
+                stage = "RX_STOP";
                 ret   = -EIO;
                 break;
             }
@@ -521,11 +543,19 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
 
         /* START 恢复后仍须在同一宽限内取得 TC、整环余量及空闲 FIFO；
          * 运行位抖动、缺事件或错误余量都不能重开计时或拖到整帧超时。 */
-        if(checking_reload && k_cyc_to_us_floor32(k_cycle_get_32() - reload_start) >= SPI2_CIRC_RELOAD_GRACE_US)
+        if(checking_reload)
         {
-            stage = "RX_STATE";
-            ret   = -EIO;
-            break;
+            /* Use the same time read for the cutoff and the snapshot.
+             * Late even if this poll already looks like a complete B slot. */
+            elapsed = k_cycle_get_32() - reload_start;
+            ++polls;
+            if(k_cyc_to_us_floor32(elapsed) >= SPI2_CIRC_RELOAD_GRACE_US)
+            {
+                stage = "RX_RELOAD_TIMEOUT";
+                ret   = -EIO;
+                break;
+            }
+            previous = elapsed;
         }
 
         /* TX 已停止却仍有字节未搬完，按短传输出错，不向调用者交付该槽。 */
@@ -552,7 +582,14 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
         }
 
         /* 从拉低片选起满 100 ms 仍未见完整边界，退出轮询，由 fail 释放片选并标记会话失败。 */
-        if(k_cyc_to_us_floor32(k_cycle_get_32() - start) >= SPI2_CIRC_TIMEOUT_US)
+        uint32_t sampled = k_cycle_get_32();
+        if(trace && !checking_reload) {
+            uint32_t gap = sampled - trace->last_poll;
+            if(gap > trace->longest_poll)
+                trace->longest_poll = gap;
+            trace->last_poll = sampled;
+        }
+        if(k_cyc_to_us_floor32(sampled - start) >= SPI2_CIRC_TIMEOUT_US)
         {
             stage = "TIMEOUT";
             ret   = -ETIMEDOUT;
@@ -572,9 +609,19 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     spi->ctrl &= ~(SPI_CTL_TX_DRQ_EN | SPI_CTL_WR_MODE_MASK);
     spi->ctrl |= SPI_CTL_SS;     /* 置 SS 拉高片选，标记本块结束；RX 通道保留给下一块。 */
 
+    if(trace)
+        trace->t[5] = k_cycle_get_32();
     sys_write32(expected, DMA_REG_BASE);
     __asm__ volatile("dmb" ::: "memory");
+    if(trace)
+        trace->t[6] = k_cycle_get_32();
     memcpy(rx, spi2_dma_rx + slot * SPI2_CIRC_BYTES, SPI2_CIRC_BYTES);
+    if(trace) {
+        trace->t[7] = k_cycle_get_32();
+        uint32_t gap = trace->t[5] - trace->last_poll;
+        if(gap > trace->longest_poll)
+            trace->longest_poll = gap;
+    }
     ++spi2_circ.blocks;
     return 0;
 
@@ -589,9 +636,11 @@ fail:
     spi->ctrl &= ~(SPI_CTL_TX_DRQ_EN | SPI_CTL_RX_DRQ_EN | SPI_CTL_WR_MODE_MASK);
     spi->ctrl |= SPI_CTL_SS;     /* 拉高片选终止故障帧，调用者随后用 close 回收会话。 */
 
-    printk("SPI11 DMA fail rev=11c-reload stage=%s ret=%d block=%u slot=%u\n", stage, ret, spi2_circ.blocks, slot);
+    printk("SPI11 DMA fail rev=11c-r5 stage=%s ret=%d block=%u slot=%u\n", stage, ret, spi2_circ.blocks, slot);
     printk("SPI11 DMA sample sta=%08x pending=%08x expect=%08x rxrem=%u txrem=%u rxrun=%u\n", status, pending, expected,
            remaining, txrem, rxrun);
+    printk("SPI11 DMA reload=%u cycles=%u prev=%u polls=%u txbusy=%u\n",
+           checking_reload, elapsed, previous, polls, (unsigned int)ts.busy);
     printk("SPI11 DMA halted ctrl=%08x sta=%08x rxrun=%u txrun=%u rxrc=%u txrc=%u\n", spi->ctrl, spi->status,
            sys_read32(SPI2_DMA_REG(spi2_circ.rxch, 4)) & 1u, sys_read32(SPI2_DMA_REG(spi2_circ.txch, 4)) & 1u,
            spi2_circ_rc(spi2_circ.rxch), spi2_circ_rc(spi2_circ.txch));

@@ -232,7 +232,20 @@ _idle_state_cleared:
 			 * in thumb mode */
 
 	ldm r1!,{r0,r3}	/* arg in r0, ISR in r3 */
+#if P4_R14_DIAG
+	/* Inactive path keeps the original call and argument. */
+	ldr r2, =r12_window
+	ldr r2, [r2]
+	cbz r2, .Lr12_direct
+	mov r1, r3
+	bl r12_dispatch
+	b .Lr12_done
+.Lr12_direct:
+	blx r3
+.Lr12_done:
+#else
 	blx r3		/* call ISR */
+#endif
 #else
 	bl isr_wrapper_with_profiler
 #endif

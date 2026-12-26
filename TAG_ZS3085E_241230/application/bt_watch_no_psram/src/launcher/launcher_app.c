@@ -79,6 +79,172 @@ launcher_app_t g_launcher_app;
 
 #ifdef CONFIG_UI_MANAGER
 #ifdef CONFIG_RTC_ACTS
+#if P4_R14_DIAG
+#include "p4_clock.h"
+
+static struct r14_sample face;
+#define R14_GENERATION face_timer.user_data
+static void face_work(struct k_work *work);
+static K_WORK_DEFINE(clock_update_work, face_work);
+static void face_tick(struct k_timer *timer);
+static K_TIMER_DEFINE(face_timer, face_tick, NULL);
+
+void r14_snapshot(struct r14_sample *out)
+{
+    unsigned key = irq_lock();
+    *out = face;
+    irq_unlock(key);
+}
+
+static void checkpoint(const char *event)
+{
+    struct r14_sample s;
+    r14_snapshot(&s);
+    printk("P4R14 %s default=off active=%u focus=%u cb=%u work=%u paint=%u layout=%u blocked=%u ms=%u\n",
+           event, s.active, s.focused, s.cb, s.work, s.paint, s.layout, s.blocked, k_uptime_get_32());
+}
+
+/* Called with IRQ lock held. k_timer_stop is void, check actual queue state. */
+static void face_stop(void)
+{
+    if (face.active) {
+        face.active = 0;
+        k_timer_stop(&face_timer);
+        if (k_timer_remaining_get(&face_timer))
+            face.fault = 1;
+    }
+}
+
+void r14_focus(bool on, uint16_t period)
+{
+    unsigned key = irq_lock();
+    if (face.measuring) {
+        face.invalid = 1;
+        face_stop();
+    }
+    face.focused = on && period && period <= 1000;
+    face.requested = on ? period : 0;
+    irq_unlock(key);
+}
+
+static void face_suspend(void)
+{
+    unsigned key = irq_lock();
+    if (face.measuring)
+        face.invalid = 1;
+    face_stop();
+    irq_unlock(key);
+}
+
+static void face_block(void)
+{
+    unsigned key = irq_lock();
+    face.blocked++;
+    irq_unlock(key);
+}
+
+void launcher_set_rtc_period(bool en, uint16_t period_ms)
+{
+    if (en)
+        face_block();
+}
+
+int r14_begin(bool one)
+{
+    unsigned key = irq_lock();
+    int rc = 0;
+    if (face.fault || face.measuring || face.drawing || k_work_busy_get(&clock_update_work))
+        rc = -EBUSY;
+    else if (!face.focused || !launcher_is_resumed() || g_launcher_app.in_aod_view)
+        rc = -EAGAIN;
+    else {
+        face.invalid = 0;
+        if (one) {
+            R14_GENERATION = (void *)((uintptr_t)R14_GENERATION + 1u);
+            if (!R14_GENERATION)
+                R14_GENERATION = (void *)1;
+            face.active = 1;
+            k_timer_start(&face_timer, K_MSEC(1000), K_MSEC(1000));
+            if (!k_timer_remaining_get(&face_timer)) {
+                face_stop();
+                rc = -EIO;
+            }
+        }
+        face.measuring = !rc;
+    }
+    irq_unlock(key);
+    return rc;
+}
+
+static void face_tick(struct k_timer *timer)
+{
+    face.cb++;
+    if (!face.active || k_work_submit(&clock_update_work) <= 0)
+        face.invalid = 1;
+    else
+        face.work++;
+}
+
+static void face_work(struct k_work *work)
+{
+    unsigned key = irq_lock();
+    uintptr_t token = face.active ? (uintptr_t)R14_GENERATION : 0;
+    irq_unlock(key);
+    if (token && app_ui_paint(CLOCK_SCENE, (void *)token)) {
+        key = irq_lock();
+        face.invalid = 1;
+        irq_unlock(key);
+    }
+}
+
+/* UI messages can outlive their work item, including across two A runs. */
+bool r14_draw(uintptr_t token)
+{
+    unsigned key = irq_lock();
+    bool ok = face.active && token == (uintptr_t)R14_GENERATION && !face.drawing;
+    if (ok)
+        face.drawing = true;
+    else
+        face.blocked++;
+    irq_unlock(key);
+    return ok;
+}
+
+void r14_done(bool layout, int ret)
+{
+    unsigned key = irq_lock();
+    if (layout)
+        face.layout += !ret;
+    else {
+        face.paint += !ret;
+        face.invalid |= !!ret;
+        face.drawing = false;
+    }
+    irq_unlock(key);
+}
+
+int r14_end(void)
+{
+    unsigned key = irq_lock();
+    face.measuring = false;
+    face_stop();
+    irq_unlock(key);
+    /* No more ISR submissions. Drain preempted UI and work without holding locks. */
+    for (int n = 0; ; ++n) {
+        key = irq_lock();
+        bool busy = face.drawing || k_work_busy_get(&clock_update_work);
+        if (busy && n == 250)
+            face.fault = 1;
+        irq_unlock(key);
+        if (!busy || n == 250)
+            return face.fault ? -EIO : 0;
+        k_msleep(1);
+    }
+}
+#else
+#if P4_READER
+void launcher_set_rtc_period(bool en, uint16_t period_ms) { }
+#else
 static void _launcher_app_update_clock_view(os_work *work);
 
 static OS_WORK_DEFINE(clock_update_work, _launcher_app_update_clock_view);
@@ -105,6 +271,8 @@ void launcher_set_rtc_period(bool en, uint16_t period_ms)
 	rtc_set_period_alarm(app->rtc_dev, (void *)&app->rtc_config, en);
 }
 
+#endif
+#endif
 #elif defined(CONFIG_THREAD_TIMER)
 static void _rtc_timer_period_handler(struct thread_timer *ttimer, void *arg)
 {
@@ -162,7 +330,13 @@ static int _sensor_res_callback(int evt_id, sensor_res_t *res)
 	if (app->step_count != (uint32_t)res->pedometer.total_steps) {
 		app->step_count = (uint32_t)res->pedometer.total_steps;
 		SYS_LOG_INF("step_count: %d", app->step_count);
+#if P4_R14_DIAG
+		face_block();
+#else
+#if !P4_READER
 		app_ui_paint(CLOCK_SCENE, NULL);
+#endif
+#endif
 	}
 
 	if (app->bearing != (uint32_t)res->orientation) {
@@ -203,8 +377,15 @@ static int _launcher_app_init(void)
 #ifdef CONFIG_RTC_ACTS
 	app->rtc_dev = device_get_binding(CONFIG_RTC_0_NAME);
 	assert(app->rtc_dev != NULL);
+#if P4_R14_DIAG
+	r14_focus(false, 0);
+	checkpoint("BOOT");
+#else
+#if !P4_READER
 	app->rtc_config.cb_fn = _rtc_alarm_period_handler;
 	app->rtc_config.cb_data = NULL;
+#endif
+#endif
 #elif defined(CONFIG_THREAD_TIMER)
 	thread_timer_init(&app->rtc_timer, _rtc_timer_period_handler, app);
 #endif /* CONFIG_RTC_ACTS*/
@@ -289,6 +470,9 @@ static void _launcher_app_early_suspend(void)
 	launcher_app_t *app = launcher_app_get();
 
 	app->suspended = 1;
+#if P4_R14_DIAG
+	face_suspend();
+#endif
 
 #ifdef CONFIG_UI_MANAGER
 #ifdef CONFIG_BT_CALL_APP
@@ -326,6 +510,9 @@ static void _launcher_app_late_resume(void)
 #endif
 
 	app->suspended = 0;
+#if P4_R14_DIAG
+	checkpoint("WAKE");
+#endif
 
 #ifdef CONFIG_UI_MANAGER
 #ifdef CONFIG_BT_CALL_APP
@@ -358,6 +545,9 @@ static void _launcher_app_suspend(void)
 #endif
 
 	app->suspended = 2;
+#if P4_R14_DIAG
+	face_suspend();
+#endif
 
 	SYS_LOG_INF("launcher suspend\n");
 }

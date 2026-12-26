@@ -7,6 +7,9 @@
 #include "spi_link_file_protocol.h"    /* 两端一致的文件帧布局、控制码与校验函数。 */
 #include "spi_link_entropy.h"          /* 为 HTTPS 启动控制帧取得硬件随机种子。 */
 #if P4_FILE10_PUT
+#if P4_PINGPONG_REAL
+#include "p4pp_wire.h"
+#endif
 #include "spi_link_p4_file10_wire.h"
 #endif
 #ifdef SPI_LINK_FILE_BATCH
@@ -21,7 +24,7 @@
 #ifndef P4_FILE10_DATA_HZ
 #define P4_FILE10_DATA_HZ SFILE_HTTPS_HZ
 #endif
-#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ && (!P4_FILE10_PUT || P4_FILE10_DATA_HZ != 12800000u)
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ && (!P4_FILE10_PUT || (P4_FILE10_DATA_HZ != 8000000u && P4_FILE10_DATA_HZ != 12800000u))
 #error Unsupported P4 FILE10 DATA frequency
 #endif
 
@@ -117,6 +120,46 @@ struct sfile_rx_audit {
 /* 主机内部返回原因：新启动同步后，未发出的设备查询已完成本地回收。 */
 #define SFILE_DEVICE_QUERY_RESTART (-1100)
 
+#if P4_R14_DIAG
+/* Owned by one local upload. Only the matching PUT can bind it. */
+struct p4_wait_row {
+    uint32_t sleep_us, ready_us, ack_us;
+    uint16_t busy;
+    uint8_t skipped, ok;
+};
+/* Only a local command holding p4_local_lock can attach a log.
+ * Preserve full precision while keeping the smaller allocation under 420 B. */
+#define P4_WAIT_GROUPS 71u
+#define P4_WAIT_TRIAL_HZ 8000000u
+static inline bool p4_wait_rate(uint32_t hz)
+{
+    return hz == P4_WAIT_TRIAL_HZ;
+}
+static struct p4_wait_row p4_wait_static[50] __noinit;
+struct p4_wait_log {
+    struct p4_wait_row tail[P4_WAIT_GROUPS - ARRAY_SIZE(p4_wait_static)], repair;
+    struct p4_wait_row *active;
+    uint32_t tid, start, count, missing, retries, repair_first, error_group;
+    int control_error, put_error;
+    bool candidate, eligible, query_pending, start_valid, overflow, burst;
+};
+BUILD_ASSERT(sizeof(struct p4_wait_log) <= 400u);
+BUILD_ASSERT(sizeof(p4_wait_static) <= 800u);
+
+static inline struct p4_wait_row *p4_wait_group(struct p4_wait_log *d, unsigned int g)
+{
+    return g < ARRAY_SIZE(p4_wait_static) ? &p4_wait_static[g] :
+           &d->tail[g - ARRAY_SIZE(p4_wait_static)];
+}
+
+static void p4_wait_add(struct p4_wait_log *d, uint32_t *sum, uint32_t us)
+{
+    if(UINT32_MAX - *sum < us)
+        d->overflow = true;
+    else
+        *sum += us;
+}
+#endif
 #ifdef CONFIG_EPD_SPI3
 struct epd_ready_samples {
     uint32_t us[128];
@@ -128,8 +171,14 @@ struct sfile_sender {
 #ifdef CONFIG_EPD_SPI3
     struct epd_ready_samples *epd_waits;
 #endif
+#if P4_R14_DIAG
+    struct p4_wait_log *wait_log;
+#endif
 #if P4_FILE10_PUT
     bool put_file10;
+#if P4_PINGPONG_REAL
+    uint16_t pp_flags;
+#endif
 
     /* 仅诊断构建选择注入类型。fired 锁存本轮已经注入，避免 ACK 重查或补发重复破坏。 */
     enum p4_file10_test file10_test;
@@ -139,7 +188,10 @@ struct sfile_sender {
     unsigned int file10_credits;
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
     /* 本次 DATA 请求频率，单位 Hz，零时采用当前构建默认值。 */
-    uint32_t file10_hz;
+    uint32_t file10_hz, file10_data_rate, file10_pair_rate, file10_data_reg, file10_pair_reg;
+#if P4_READER && !P4_R14_DIAG
+    bool first_ready;
+#endif
     uint32_t file10_read_us, file10_prep_us, file10_ready_us, file10_dma_us;
 #endif
 #endif
@@ -273,6 +325,15 @@ static int sfile_wait_ready(struct sfile_sender *x)
 
     /* 阶段 1｜等待本次。READY 授权 -ret：同步等待持有的授权电平，失败锁存由 READY 层处理。 */
     int ret = swap_ready_wait_timeout(&waited, timeout);
+#if P4_R14_DIAG
+    struct p4_wait_log *d = x->wait_log;
+    if(d && d->query_pending)
+    {
+        d->query_pending = false;
+        p4_wait_add(d, &d->active->ready_us, waited);
+    }
+
+#endif
 
 #ifdef P4_SPI_DIAG
 
@@ -719,6 +780,9 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
 
     /* verifying：收到 BUSY 之前可有限重发命令，之后转为只读查询。 */
     bool verifying = false;
+#if P4_R14_DIAG
+    struct p4_wait_log *d = delivery_group && x->wait_log && x->wait_log->active ? x->wait_log : NULL;
+#endif
 
     /* 阶段 1｜分配请求标识。跳过零请求号，在同一 tid、index 和 request 下发送命令及后续 QUERY，避免把先前请求的 ACK 当作当前结果。 */
     if(++x->request == 0)
@@ -785,6 +849,15 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
         {
             /* ACK 载荷前两个字节为回显命令和结果，从第二字节取状态。 */
             ret = s_swap_rx[SFILE_HEADER + 1];
+#if P4_R14_DIAG
+            if(ret == P4PP_RX_ACCEPTED)
+            {
+                const uint32_t blocks = (x->size + SFILE_DATA_BYTES - 1u) / SFILE_DATA_BYTES;
+                if(!(x->pp_flags & P4PP_ON) || command != SFILE_GROUP_END || index + SFILE_GROUP >= blocks)
+                    return -EBADMSG;
+                ret = SFILE_OK;
+            }
+#endif
             
             #if P4_FILE10_PUT
             if(x->file10_test == P4_FILE10_DROP_ACK && !x->file10_test_fired &&
@@ -901,13 +974,55 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
             }
 
             /* 此后仅发 QUERY 读取进度，避免重复执行原命令。 */
+#if P4_R14_DIAG
+            /* Only a matched BUSY on the complete pair reaches here.
+             * verifying is local to this request and stays set across stale replies. */
+            bool first_busy = !verifying;
+            verifying = true;
+            if(d)
+            {
+                if(d->active->busy == UINT16_MAX)
+                    d->overflow = true;
+                else
+                    ++d->active->busy;
+                if(first_busy)
+                {
+                    d->start = k_cycle_get_32();
+                    d->start_valid = d->query_pending = true;
+                    if(d->active == &d->repair)
+                        ++d->repair_first;
+                    if(d->candidate && d->eligible)
+                    {
+                        ++d->active->skipped;
+                        continue; /* still tests the original do/while deadline */
+                    }
+                }
+            }
+        }
+#else
+#if P4_READER
+            /* Only the first matched BUSY may skip one backoff. */
+            if(delivery_group && !verifying && x->first_ready && !x->half_pair)
+            {
+                verifying = true;
+                continue;
+            }
+#endif
             verifying = true;
         }
+#endif
 
         /* 组交付或网络 FINISH 在等待结果且位于完整配对边界时让出 20 ms，半对中途不休眠。 */
         if((delivery_group || ((x->url || x->http) && command == SFILE_FINISH)) && verifying && !x->half_pair)
         {
+#if P4_R14_DIAG
+            uint32_t before = d ? k_cycle_get_32() : 0u;
+            k_msleep(20);
+            if(d)
+                p4_wait_add(d, &d->active->sleep_us, k_cyc_to_us_floor32(k_cycle_get_32() - before));
+#else
             k_msleep(20);                  /* 在配对边界让线程短暂休眠，避免持续空轮询。 */
+#endif
         }
     }
     while(x->half_pair ||
@@ -1342,8 +1457,13 @@ struct sfile_data_timing {
  * @param  timing  [输入输出]可选的取数、封帧和校验耗时累加器。
  * @retval         0 完成，其他值为取数错误。
  */
+#if P4_R14_DIAG
+static int sfile_prepare_slot(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair,
+                              struct sfile_data_timing *timing, bool loaded)
+#else
 static int sfile_prepare_data_measured(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair,
                                       struct sfile_data_timing *timing)
+#endif
 {
     /* 阶段 1｜确定数据块范围。x->read_block 在 P4 请求中绑定 p4_spi_read，len 是本块有效字节数。
      * 首发计入 CRC32，位图要求补发时重读同一块并单独计数。 offset：数据块序号转换成相对于本次正
@@ -1365,7 +1485,11 @@ static int sfile_prepare_data_measured(struct sfile_sender *x, uint8_t *frame, u
 
     /* 阶段 2｜取得载荷并累计校验。按全局块号从源文件回读或现场生成，首次与补发共用这一帧空间；主机无需缓存整组 48,000 字节。 */
     uint32_t start = timing ? k_cycle_get_32() : 0u;
+#if P4_R14_DIAG
+    ret = loaded ? 0 : x->read_block(x->source, index, data, len, repair);
+#else
     ret = x->read_block(x->source, index, data, len, repair);
+#endif
     uint32_t after_read = 0;
     if(timing)
     {
@@ -1424,11 +1548,22 @@ static int sfile_prepare_data_measured(struct sfile_sender *x, uint8_t *frame, u
     return 0;
 }
 
+#if P4_R14_DIAG
+static int sfile_prepare_data_measured(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair,
+                                      struct sfile_data_timing *timing)
+{
+    return sfile_prepare_slot(x, frame, index, repair, timing, false);
+}
+
+#endif
 static int sfile_prepare_data(struct sfile_sender *x, uint8_t *frame, uint32_t index, bool repair)
 {
     return sfile_prepare_data_measured(x, frame, index, repair, NULL);
 }
 
+#if P4_PINGPONG_REAL
+#include "p4pp_host.h"
+#endif
 static int sfile_send_data(struct sfile_sender *x, uint32_t index, bool repair)
 {
     int ret = sfile_prepare_data(x, s_swap_tx, index, repair);
@@ -1461,6 +1596,10 @@ static int sfile_send_staged_pair(struct sfile_sender *x, uint32_t index)
 #if P4_FILE10_PUT
 /* ARM 和 COMMIT 各走一对。只有 COMMIT 对内收到匹配 ARM 应答，
  * 且随后的 READY 电平到了，才使用十块授权。切换歧义按链路错误处理。 */
+#if P4_R14_DIAG
+#include "p4_gap_host.h"
+#include "r11_stats.h"
+#endif
 /**
  * @brief                 以双帧 ARM 和 COMMIT 切换一组 DATA 的接收节拍。
  * @param   x             [输入输出] 持有当前会话、请求号和收发缓冲。
@@ -1475,6 +1614,10 @@ static int sfile10_put_arm(struct sfile_sender *x, uint32_t first, uint32_t *arm
         return -EINVAL;
     const uint32_t cookie = x->file10_test == P4_FILE10_STALL && !x->file10_test_fired && !first ?
                             P4_FILE10_STALL_COOKIE : SFILE10_COOKIE;
+#if P4_R14_DIAG
+    if(gap_host_matches(x->tid))
+        gap_host.current.arm_start = k_cycle_get_32();
+#endif
     for(unsigned int phase = P4_FILE10_ARM; phase <= P4_FILE10_COMMIT; ++phase)
     {
         for(unsigned int slot = 0; slot < 2; ++slot)
@@ -1487,16 +1630,52 @@ static int sfile10_put_arm(struct sfile_sender *x, uint32_t first, uint32_t *arm
         }
         if(x->resync_needed)
             return -EBADMSG;
+#if P4_R14_DIAG
+        if(gap_host_matches(x->tid) && phase == P4_FILE10_ARM)
+            gap_host.current.arm_end = k_cycle_get_32();
+#endif
     }
     if(!p4_file10_control_valid(s_swap_rx, SFILE_SLAVE, P4_FILE10_ARM,
                                 x->tid, first, request, cookie))
         return -EBADMSG;
     if(cookie == P4_FILE10_STALL_COOKIE)
         x->file10_test_fired = true;
+#if P4_R14_DIAG
+    if(gap_host_matches(x->tid))
+    {
+        struct gap_host_sample *p = &gap_host.current;
+        p->armed = k_cycle_get_32();
+        gap_host_add(GAP_ARM, first, p->arm_end - p->arm_start);
+        gap_host_add(GAP_COMMIT, first, p->armed - p->arm_end);
+    }
+#endif
     *armed_cookie = cookie;
     return 0;
 }
-
+#if P4_R14_DIAG
+/* The response workspace already owns ten consecutive slots. Read into the
+ * bottom, then expand backwards: dst[i] >= src[i], so no earlier payload is
+ * overwritten. Header, envelope and both CRCs are generated in forward order.
+ * No READY consumed and no DMA started until every slot is complete. */
+static int sfile10_load_batch(struct sfile_sender *x, uint32_t index, struct sfile_data_timing *tm)
+{
+    const unsigned int bytes = SFILE10_SLOTS * SFILE_DATA_BYTES;
+    if(x->file10_hz != P4_WAIT_TRIAL_HZ || x->size != P4_GAP_FILE_BYTES ||
+       index > (x->size - bytes) / SFILE_DATA_BYTES || x->pp_flags ||
+       x->file10_test != P4_FILE10_NORMAL || !x->source || !x->file10_frames)
+        return -EINVAL;
+    uint8_t *raw = (uint8_t *)x->file10_frames;
+    uint32_t start = k_cycle_get_32();
+    int ret = x->read_block(x->source, index, raw, bytes, false);
+    tm->source_us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
+    if(ret)
+        return ret;
+    BUILD_ASSERT(SFILE_HEADER + SFILE_DATA_BYTES == SFILE10_ENVELOPE);
+    for(unsigned int i = SFILE10_SLOTS; i-- > 0u;)
+        memmove(x->file10_frames[i] + SFILE_HEADER, raw + i * SFILE_DATA_BYTES, SFILE_DATA_BYTES);
+    return 0;
+}
+#endif
 /**
  * @brief           按每个 READY 授权连续发出十个 DATA 帧。
  * @param   x       [输入输出] 会话、预备帧缓冲和统计。
@@ -1512,17 +1691,36 @@ static int sfile10_put_credits(struct sfile_sender *x, uint32_t first, unsigned 
     for(unsigned int i = 0; i < count; i += SFILE10_SLOTS)
     {
         const uint32_t sequence = first + i + 1u;
+#if P4_R14_DIAG
+        struct p4pp_host *pp = p4pp_host(x);
+        struct sfile_data_timing tm = {0};
+        const bool gap_sample = !i && gap_host_matches(x->tid);
+        uint32_t begin = (pp || gap_sample) ? k_cycle_get_32() : 0u;
+        if(gap_sample)
+            gap_host.current.prep_start = begin;
+        uint32_t started = k_cycle_get_32();
+        const bool later = i && gap_host_matches(x->tid);
+        const bool burst = x->wait_log && x->wait_log->burst;
+        if(burst)
+        {
+            int load = sfile10_load_batch(x, first + i, &tm);
+            if(load)
+                return load;
+        }
+#else
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
-        struct sfile_data_timing timing = {0};
+        struct sfile_data_timing tm = {0};
         uint32_t started = k_cycle_get_32();
 #endif
-        /* 阶段 1｜预先读源、封帧并写入批次序号与槽号。源错误时尚未消费本批 READY。 */
+#endif
         for(unsigned int slot = 0; slot < SFILE10_SLOTS; ++slot)
         {
             uint8_t *frame = x->file10_frames[slot];
             const uint32_t index = first + i + slot;
-#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
-            int ret = sfile_prepare_data_measured(x, frame, index, false, &timing);
+#if P4_R14_DIAG
+            int ret = sfile_prepare_slot(x, frame, index, false, burst ? NULL : &tm, burst);
+#elif P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+            int ret = sfile_prepare_data_measured(x, frame, index, false, &tm);
 #else
             int ret = sfile_prepare_data(x, frame, index, false);
 #endif
@@ -1538,43 +1736,163 @@ static int sfile10_put_credits(struct sfile_sender *x, uint32_t first, unsigned 
         }
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         uint32_t now = k_cycle_get_32();
-        x->file10_read_us += (uint32_t)timing.source_us;
-        x->file10_prep_us += k_cyc_to_us_floor32(now - started) - (uint32_t)timing.source_us;
+        x->file10_read_us += (uint32_t)tm.source_us;
+        uint32_t prep = k_cyc_to_us_floor32(now - started) - (uint32_t)tm.source_us;
+        x->file10_prep_us += prep;
+#if P4_R14_DIAG
+        if(later)
+        {
+            gap_host.later_nor += (uint32_t)tm.source_us;
+            gap_host.later_prep += prep;
+        }
+#endif
         started = now;
 #endif
-        /* 等待从机授权再发送。授权失败时交给会话收尾处理。 */
+#if P4_PINGPONG_REAL
+        if(pp)
+        {
+            pp->current.nor += (uint32_t)tm.source_us;
+            pp->current.prep += k_cyc_to_us_floor32(k_cycle_get_32() - begin) - (uint32_t)tm.source_us;
+        }
+        if(gap_sample)
+        {
+            gap_host.current.nor_us = (uint32_t)tm.source_us;
+            gap_host.current.wait_start = k_cycle_get_32();
+        }
+        const uint64_t ready_before = x->ready_us;
+#endif
         int ret = sfile_wait_ready(x);
+#if P4_PINGPONG_REAL
+        if(gap_sample)
+            gap_host.current.ready = k_cycle_get_32();
+        if(pp)
+            pp->current.ready += (uint32_t)(x->ready_us - ready_before);
+#endif
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         now = k_cycle_get_32();
-        x->file10_ready_us += k_cyc_to_us_floor32(now - started);
+        uint32_t ready = k_cyc_to_us_floor32(now - started);
+        x->file10_ready_us += ready;
+#if P4_R14_DIAG
+        if(later)
+        {
+            gap_host.later_ready += ready;
+            if(ready > gap_host.later_max)
+                gap_host.later_max = ready;
+        }
+#endif
 #endif
         if(ret)
             return ret;
         swap_ready_consume();
+#if P4_PINGPONG_REAL
+        if(pp || gap_sample)
+            begin = k_cycle_get_32();
+        if(gap_sample)
+            gap_host.current.dma_start = begin;
+#endif
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         started = k_cycle_get_32();
 #endif
+#if P4_R14_DIAG
+        const bool trace = later && x->delivery_command == P4_FILE10_START_SHORT &&
+                           !x->http && x->wait_log && x->wait_log->candidate && !burst &&
+                           x->file10_hz == P4_WAIT_TRIAL_HZ;
+#endif
         for(unsigned int slot = 0; slot < SFILE10_SLOTS; ++slot)
         {
+#if P4_R14_DIAG
+            if(trace) {
+                r11_active = &r11_storage.trace.frames[slot];
+                r12_arm(first + i + slot, slot);
+            }
+#endif
             ret = spi_acts_spi2_circular_transfer(x->dev, x->file10_frames[slot], s_swap_rx);
+#if P4_R14_DIAG
+            if(trace) {
+                r12_disarm();
+                r11_active = NULL;
+            }
+#endif
             if(ret)
                 return ret;
             ++x->transfers;
         }
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
-        x->file10_dma_us += k_cyc_to_us_floor32(k_cycle_get_32() - started);
+        uint32_t ended = k_cycle_get_32();
+        uint32_t dma = k_cyc_to_us_floor32(ended - started);
+#if P4_R14_DIAG
+        if(trace)
+            r11_batch(first + i, started, ended);
+#endif
+        x->file10_dma_us += dma;
+#endif
+#if P4_PINGPONG_REAL
+        if(pp)
+        {
+            pp->current.dma += k_cyc_to_us_floor32(k_cycle_get_32() - begin);
+            ++pp->current.batches;
+        }
+#endif
+#if P4_R14_DIAG
+        if(gap_sample)
+            gap_host.current.dma_end = k_cycle_get_32();
 #endif
         /* 每批最后一个 TX 槽仍是本组 ARM 应答。遇到重启或错位便停止，
          * 后续 READY 即使有边沿也不能当作此组的授权。 */
-        /* 阶段 3｜核对末槽回传的 ARM 标记。标记不匹配可能表示两端节拍分离，不能计为成功授权。 */
         if(!p4_file10_control_valid(s_swap_rx, SFILE_SLAVE, P4_FILE10_ARM,
                                     x->tid, first, x->request, cookie))
             return -EBADMSG;
+#if P4_R14_DIAG
+        if(gap_sample)
+        {
+            gap_host.current.valid |= 2u;
+            gap_host_batch_done();
+        }
+        if(later)
+        {
+            ++gap_host.later_n;
+            gap_host.later_dma += dma;
+        }
+#endif
         ++x->file10_credits;
     }
     return 0;
 }
 
+#if P4_READER
+/* Clock source must read as HOSC. Report the register independently of the requested rate. */
+static int sfile10_read_clock(uint32_t expected, uint32_t *rate, uint32_t *reg)
+{
+    *reg = sys_read32(CMU_SPI2CLK);
+    *rate = clk_get_rate(CLOCK_ID_SPI2);
+    return ((*reg & (3u << 8)) == 0u && *rate == expected) ? 0 : -ERANGE;
+}
+
+static int sfile10_put_groups_data(struct sfile_sender *x, uint32_t first, unsigned int count)
+{
+    uint32_t cookie;
+    int ret = sfile10_read_clock(SFILE_HTTPS_HZ, &x->file10_pair_rate, &x->file10_pair_reg);
+    if(!ret)
+        ret = sfile10_put_arm(x, first, &cookie);
+    if(ret)
+        return ret;
+
+    const uint32_t data_hz = x->file10_hz ? x->file10_hz : SFILE_HTTPS_HZ;
+    const bool switch_clock = data_hz != SFILE_HTTPS_HZ;
+    if(switch_clock)
+        ret = spi_acts_spi2_circular_set_rate(x->dev, data_hz);
+    if(!ret)
+        ret = sfile10_read_clock(data_hz, &x->file10_data_rate, &x->file10_data_reg);
+    if(!ret)
+        ret = sfile10_put_credits(x, first, count, cookie);
+
+    /* Also attempt to restore after a failed DATA switch or transmission. */
+    int restore = switch_clock ? spi_acts_spi2_circular_set_rate(x->dev, SFILE_HTTPS_HZ) : 0;
+    if(!restore)
+        restore = sfile10_read_clock(SFILE_HTTPS_HZ, &x->file10_pair_rate, &x->file10_pair_reg);
+    return ret ? ret : restore;
+}
+#else
 /**
  * @brief          完成组内 FILE10 DATA 传输，必要时仅在 DATA 段升频。
  * @param   x      [输入输出] 当前已打开的 SPI2 会话。
@@ -1614,6 +1932,57 @@ static int sfile10_put_groups_data(struct sfile_sender *x, uint32_t first, unsig
 #endif
 }
 #endif
+#endif
+#if P4_R14_DIAG
+/* Called only after DATA has restored PAIR and sfile_end_pair has drained it. */
+static void p4_wait_begin(struct sfile_sender *x, uint32_t first, uint32_t blocks, unsigned int round)
+{
+    struct p4_wait_log *d = x->wait_log;
+    const bool offline = x->delivery_command == P4_FILE10_START_SHORT && !x->http &&
+                         x->file10_hz == P4_WAIT_TRIAL_HZ;
+    if(!d || (!offline && (x->delivery_command != SFILE_START_HTTP || !x->http ||
+                           x->http->group_blocks != SFILE_GROUP)) || !x->put_file10 ||
+       !p4_wait_rate(x->file10_hz) || x->file10_data_rate != x->file10_hz ||
+       x->file10_pair_rate != SFILE_HTTPS_HZ || x->file10_test != P4_FILE10_NORMAL ||
+       x->pp_flags || !x->paired || x->half_pair || x->size != P4_GAP_FILE_BYTES ||
+       first % SFILE_GROUP || first >= blocks)
+        return;
+    unsigned int g = first / SFILE_GROUP;
+    if(g >= P4_WAIT_GROUPS)
+    {
+        d->overflow = true;
+        return;
+    }
+    d->eligible = !round && first + SFILE_GROUP < blocks;
+    d->active = round ? &d->repair : p4_wait_group(d, g);
+    if(round)
+        ++d->retries;
+    else
+        d->count = g + 1u;
+}
+
+static void p4_wait_end(struct p4_wait_log *d, int ret)
+{
+    if(!d || !d->active)
+        return;
+    if(ret == SFILE_OK)
+    {
+        if(d->active != &d->repair)
+            d->active->ok = 1;
+        if(d->start_valid)
+            p4_wait_add(d, &d->active->ack_us, k_cyc_to_us_floor32(k_cycle_get_32() - d->start));
+    }
+    else if(ret == SFILE_MISSING)
+        ++d->missing;
+    else
+    {
+        d->control_error = ret;
+        d->error_group = d->count;
+    }
+    d->active = NULL;
+    d->eligible = d->query_pending = d->start_valid = false;
+}
+#endif
 
 /**
  * @brief     以最多 100 个块为一组发送正文，按接收位图补缺。
@@ -1640,6 +2009,11 @@ static int sfile_send_body_groups(struct sfile_sender *x)
     /* 阶段 1｜顺序发送一组数据。sfile_group_count 将最后一组截到实际块数；组内首次传输调用 sfile_send_data，随后用 sfile_end_pair 填平半对，避免在半对上查询。 */
     while(first < blocks)
     {
+#if P4_R14_DIAG
+        const bool gap_group = gap_host_matches(x->tid);
+        if(gap_group)
+            gap_host.current.first = first;
+#endif
         /* 暂存本组 ACK 位图，后续 RX 缓冲会被复用。 */
         uint8_t bitmap[SFILE_HTTP_GROUP_BITMAP];
 
@@ -1648,6 +2022,10 @@ static int sfile_send_body_groups(struct sfile_sender *x)
         unsigned int i, round;          /* 区分组内块号 i 和已经进行的位图修复轮数。 */
         int ret;
 
+#if P4_R14_DIAG
+        struct p4pp_host *pp = p4pp_host(x);
+        const uint32_t group_start = pp ? k_cycle_get_32() : 0u;
+#endif
         i = 0;
 #if P4_FILE10_PUT
         /* 先发送可组成满十帧的部分。若切批失败，由会话清理处理，不能直接按双槽继续发剩余字节。 */
@@ -1682,12 +2060,19 @@ static int sfile_send_body_groups(struct sfile_sender *x)
                 return ret;
             }
         }
+#if P4_R14_DIAG
+        if(pp)
+            pp->current.span = k_cyc_to_us_floor32(k_cycle_get_32() - group_start);
+#endif
         ret = sfile_end_pair(x);        /* 组尾不足一对时先填完流水，再切换到控制命令。 */
         if(ret)                         /* 首发结束时无法补齐配对槽则退出，不能开始查询组位图。 */
         {
             return ret;
         }
 
+#if P4_R14_DIAG
+        const uint32_t ack_start = gap_group ? k_cycle_get_32() : 0u;
+#endif
         /* 阶段 2｜按接收位图补缺。SFILE_GROUP_END 返回 SFILE_MISSING 时先复制位图，再重读和补发缺块。RX 缓冲会被下次交换覆盖；三轮补发后仍缺块则返回 -EBADMSG。 */
         for(round = 0;; ++round)
         {
@@ -1695,7 +2080,25 @@ static int sfile_send_body_groups(struct sfile_sender *x)
             uint32_t started = k_uptime_get_32(), waited;
 
             /* GROUP_END 的应答决定是否需要按位图补发。 */
+#if P4_R14_DIAG
+            p4_wait_begin(x, first, blocks, round);
+#else
+#if P4_READER
+            x->first_ready = !round && first + SFILE_GROUP < blocks &&
+                x->put_file10 && x->delivery_command == SFILE_START_HTTP && x->http &&
+                x->http->group_blocks == SFILE_GROUP && x->file10_hz == 8000000u &&
+                x->file10_data_rate == x->file10_hz && x->file10_pair_rate == SFILE_HTTPS_HZ &&
+                x->file10_test == P4_FILE10_NORMAL && x->paired && !x->half_pair;
+#endif
+#endif
             ret    = sfile_control(x, SFILE_GROUP_END, first, NULL, 0);
+#if P4_R14_DIAG
+            p4_wait_end(x->wait_log, ret);
+#else
+#if P4_READER
+            x->first_ready = false;
+#endif
+#endif
 
             /* 取同一毫秒时基下的无符号差值。 */
             waited = k_uptime_get_32() - started;
@@ -1751,6 +2154,15 @@ static int sfile_send_body_groups(struct sfile_sender *x)
         }
 
         /* 阶段 3｜推进已确认组。只有组尾收到 SFILE_OK 才增加组计数并前移 first。遇到传输或对端错误时游标停在原组，由会话层处理。 */
+#if P4_R14_DIAG
+        p4pp_host_save(pp, x->groups, (blocks - 1u) / SFILE_GROUP);
+        if(gap_group)
+        {
+            uint32_t ack = k_cycle_get_32();
+            gap_host_add(GAP_ACK, first, ack - ack_start);
+            gap_host.current = (struct gap_host_sample){.previous_ack = ack, .valid = 1u};
+        }
+#endif
         ++x->groups;                    /* 本组已经得到明确成功。 */
 
         /* 收到本组 OK 才前移全局块号；48,001 字节的文件在首组 100 块完成后，第二组只剩块 100 的 1 字节。 */
@@ -1770,7 +2182,16 @@ static int sfile_send_body(struct sfile_sender *x)
 #if P4_FILE10_PUT
     if(x->put_file10)
     {
+#if P4_R14_DIAG
+        struct p4pp_host *pp = p4pp_host(x);
+        if(pp)
+            memset(pp, 0, sizeof(*pp));
+#endif
         int ret = sfile_send_body_groups(x);
+#if P4_R14_DIAG
+        if(pp)
+            p4pp_host_report(x, pp, ret);
+#endif
         /* FINISH 之后才开始响应分页。无论正文成功与否，交还空响应区。 */
         x->file10_frames[0][0] = 0;
         x->file10_frames = NULL;
@@ -1781,6 +2202,22 @@ static int sfile_send_body(struct sfile_sender *x)
 #endif
         shell_print(x->shell, "P4 FILE10 PUT tid=%u hz=%u mode=3 credits=%u invalid=%u ret=%d",
                     x->tid, data_hz, x->file10_credits, x->invalid_replies, ret);
+#if P4_R14_DIAG
+#if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ
+        if(x->file10_data_rate || x->file10_pair_rate)
+            shell_print(x->shell, "P4 FILE10 CLOCK tid=%u req=%u data_hosc=%u data_reg=%08x ""pair_hosc=%u pair_reg=%08x ret=%d",
+                        x->tid, data_hz, x->file10_data_rate, x->file10_data_reg,
+                        x->file10_pair_rate, x->file10_pair_reg, ret);
+#endif
+#if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
+        if(gap_host_matches(x->tid) && x->wait_log)
+            shell_print(x->shell, "P4R8 INNER tid=%u burst=%u n=%u nor=%u prep=%u ready=%u dma=%u max=%u",
+                        x->tid, x->wait_log->burst, gap_host.later_n, gap_host.later_nor,
+                        gap_host.later_prep, gap_host.later_ready, gap_host.later_dma, gap_host.later_max);
+        shell_print(x->shell, "P4 PACK HOST tid=%u NOR_us=%u prep_us=%u ready_us=%u dma_us=%u",
+                    x->tid, x->file10_read_us, x->file10_prep_us, x->file10_ready_us, x->file10_dma_us);
+#endif
+#else
 #if P4_FILE10_DATA_HZ != SFILE_HTTPS_HZ
         if(!ret && x->file10_credits)
             shell_print(x->shell, "P4 FILE10 CLOCK tid=%u data_hosc=%u pair_hosc=%u",
@@ -1789,6 +2226,7 @@ static int sfile_send_body(struct sfile_sender *x)
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         shell_print(x->shell, "P4 PACK HOST tid=%u NOR_us=%u prep_us=%u ready_us=%u dma_us=%u",
                     x->tid, x->file10_read_us, x->file10_prep_us, x->file10_ready_us, x->file10_dma_us);
+#endif
 #endif
         return ret;
     }
@@ -2077,6 +2515,19 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
     }
 
     x->tid = next_id;                      /* 本次所有控制和数据块共用此传输标识。 */
+#if P4_R14_DIAG
+    if(x->wait_log)
+    {
+        memset(&gap_host, 0, sizeof(gap_host));
+        gap_host.enabled = true;
+    }
+    if(gap_host.enabled && !gap_host.attempted && x->put_file10 &&
+       !x->pp_flags && x->size == P4_GAP_FILE_BYTES)
+    {
+        gap_host.attempted = true;
+        gap_host.tid = x->tid;
+    }
+#endif
 
     /* 阶段 2｜取得载荷缓冲和唤醒锁。params 从 sys_mem_pool 借用到统一清理。网络请求还须用 sfile_entropy_fill 备齐种子，失败从 unlock 擦除并退还缓冲。 */
     params = k_heap_alloc(&sys_mem_pool, SFILE_DATA_BYTES, K_NO_WAIT);
@@ -2246,6 +2697,9 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
         {
             /* 通用 HTTP 随种子另带规格总长，后续经 META 分块下发。 */
             uint16_t spec_flags = x->http->spec_size;
+#if P4_R14_DIAG
+            spec_flags |= x->pp_flags;
+#endif
             if(x->http->group_blocks == SFILE_HTTP_GROUP_MAX)
             {
                 spec_flags |= SFILE_HTTP_GROUP200_FLAG;
@@ -2306,6 +2760,10 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
 #endif
     }
 
+#if P4_R14_DIAG
+    if(x->device_info && x->hold_ms == P4_GAP_DUMP_COOKIE)
+        sfile_put32(params, P4_GAP_DUMP_COOKIE);
+#endif
     /* 阶段 6｜交付规格和正文。开始握手成功才能发 HTTP_META、DATA 和组尾。设备查询走专用应答分支；普通传输由 FINISH 携带最终 CRC，HTTP 响应按声明长度分页回读。 */
     if(pair && !x->paired)
     {
@@ -2327,6 +2785,10 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
             {
                 ++next_id;
             }
+#if P4_R14_DIAG
+            if(gap_host_matches(x->tid))
+                gap_host.tid = next_id;
+#endif
             x->tid = next_id;
             x->http->group_blocks = SFILE_GROUP;
             sfile_put16(params + SFILE_HTTPS_START_FIXED, x->http->spec_size);

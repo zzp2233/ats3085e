@@ -7,6 +7,15 @@
 cmake_minimum_required(VERSION 3.13.1)
 
 option(P4_LOCAL_UPLOAD "Enable P4 upload from a local recording and manifest" OFF)
+option(P4_READER "P4 FILE10 reader with clock refresh disabled" OFF)
+option(P4_R14_DIAG "Enable R14 comparison commands and scheduler tracing" OFF)
+if(P4_R14_DIAG)
+  set(P4_READER ON)
+  set(P4_LOCAL_FAULT_TEST ON)
+endif()
+if(P4_READER)
+  set(P4_LOCAL_UPLOAD ON)
+endif()
 set(p4_local_board "${BOARD}")
 if(NOT p4_local_board)
   set(p4_local_board "${CACHED_BOARD}")
@@ -31,9 +40,31 @@ target_include_directories(app PRIVATE
 target_link_libraries(app INTERFACE ${CMAKE_CURRENT_LIST_DIR}/prebuild/bt_production_test/libbt_test.a)
 
 # 下一层根据 Kconfig 值选择应用子目录，主应用代码位于 src/main。
+if(P4_READER)
+  # The SPI entropy adapter and the SoC TRNG driver must share the SHA mutex.
+  zephyr_compile_definitions(P4_SHA_OFFLINE=1)
+  target_compile_definitions(app PRIVATE P4_READER=1 SPI_LINK_BOOT_SYNC=1
+    P4_FILE10_PUT=1 P4_FILE10_PACKED_REAL=1 P4_FILE10_DATA_HZ=8000000u)
+  if(P4_R14_DIAG)
+    if(NOT CONFIG_RTC_ACTS OR NOT CONFIG_UI_MANAGER)
+      message(FATAL_ERROR "R14 clock comparison requires the watch UI and RTC")
+    endif()
+    zephyr_compile_definitions(P4_R14_DIAG=1)
+    zephyr_ld_options(-Wl,--wrap=z_thread_mark_switched_in)
+    target_compile_definitions(app PRIVATE P4_FILE10_PACKED_SHORT=1 P4_PINGPONG_REAL=1)
+    target_include_directories(app PRIVATE src/launcher ${ZEPHYR_BASE}/lib ${ZEPHYR_BASE}/drivers/spi)
+  endif()
+endif()
 add_subdirectory(src)
 
 # 启用栈保护时，通过当前 Zephyr 库的编译选项定义 APP_BT_WATCH 并要求 GCC 检查所有函数栈。
 if(CONFIG_STACK_CANARIES)
 	zephyr_library_compile_options(-DAPP_BT_WATCH -fstack-protector-all)
+endif()
+
+if(P4_READER)
+  set_property(SOURCE src/main/p4_upload.c APPEND PROPERTY COMPILE_DEFINITIONS
+    P4_SHA_RELEASE=1 P4_SHA_RELEASE_HW=1)
+  set_property(SOURCE src/main/p4_upload.c APPEND PROPERTY INCLUDE_DIRECTORIES "${ZEPHYR_BASE}/lib")
+  set_property(SOURCE src/main/system_app_shell.c src/main/p4_upload.c APPEND PROPERTY COMPILE_OPTIONS -fstack-usage)
 endif()

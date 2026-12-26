@@ -1,3 +1,8 @@
+#if P4_R14_DIAG
+#include <stdint.h>
+#include <stdbool.h>
+#include "p4_clock.h"
+#endif
 /*
  * Copyright (c) 2020 Actions Technology Co., Ltd
  *
@@ -497,7 +502,11 @@ static int _clock_create(lv_obj_t * scr, const desktop_ui_presenter_t * presente
 	lv_obj_set_user_data(scr, data);
 
 	/* update values */
+#if P4_R14_DIAG
+	r14_done(true, _clock_paint(scr, true));
+#else
 	_clock_paint(scr, true);
+#endif
 
 	return 0;
 }
@@ -600,9 +609,13 @@ static int _clock_focus(lv_obj_t * scr, bool focused)
 	if (data == NULL)
 		return -ESRCH;
 
+#if P4_R14_DIAG
+	r14_focus(focused && data->presenter, data->clock_dsc->period);
+#endif
 	if (data->presenter)
 		data->presenter->set_rtc(focused, data->clock_dsc->period);
 
+#if !P4_READER
 	if (data->obj_info[INFO_ANIM]) {
 		if (focused) {
 			anim_img_start(data->obj_info[INFO_ANIM], true);
@@ -610,6 +623,7 @@ static int _clock_focus(lv_obj_t * scr, bool focused)
 			anim_img_stop(data->obj_info[INFO_ANIM]);
 		}
 	}
+#endif
 
 	return 0;
 }
@@ -634,12 +648,28 @@ int clock_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data)
 	case MSG_VIEW_CREATE:
 		return _clock_create(scr, msg_data);
 	case MSG_VIEW_PAINT:
+#if P4_R14_DIAG
+	{
+		view_user_msg_data_t *m = msg_data;
+		if (!m || m->id != CLOCK_SCENE || !r14_draw(m->value))
+			return 0;
+		int rc = _clock_paint(scr, false);
+		r14_done(false, rc);
+		return rc;
+	}
+#elif P4_READER
+		return 0;
+#else
 		return _clock_paint(scr, false);
+#endif
 	case MSG_VIEW_FOCUS:
 		return _clock_focus(scr, true);
 	case MSG_VIEW_DEFOCUS:
 		return _clock_focus(scr, false);
 	case MSG_VIEW_DELETE:
+#if P4_R14_DIAG
+		r14_focus(false, 0);
+#endif
 		return _clock_delete(scr);
 	default:
 		break;
