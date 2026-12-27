@@ -44,11 +44,15 @@ typedef struct applist_ui_presenter {
 
 	void (*open_stopwatch)(void);
 	void (*open_alarmclock)(void);
+#ifndef CONFIG_P4_R15_TRIM
 	void (*open_compass)(void);
 	void (*open_longview)(void);
+#endif
 	void (*open_alipay)(void);
 	void (*open_wxpay)(void);
+#ifndef CONFIG_P4_R15_TRIM
 	void (*open_gps)(void);
+#endif
 	void (*open_vib_set)(void);
 	void (*open_setting)(void);
 	void (*set_scroll_anim_mode)(int mode);

@@ -14,12 +14,16 @@
 #include <os_common_api.h>
 #include <app_ui.h>
 #include "../applist/applist_ui.h"
+#ifndef CONFIG_P4_R15_TRIM
 #include "../applist/compass_ui.h"
+#endif
 #include "../alipay/alipay_ui.h"
 #include "../clock_selector/clock_selector_ui.h"
 #include "../desktop/desktop_ui.h"
+#ifndef CONFIG_P4_R15_TRIM
 #include "../gps/gps_ui.h"
 #include "../health/health_ui.h"
+#endif
 #include "../vibration/vibration_ui.h"
 #ifndef CONFIG_SIMULATOR
 #include "../charger/charger.h"
@@ -54,17 +58,23 @@ static const app_ui_scene_info_t s_main_scenes[] = {
 	{ .id = MUSIC_SCENE,       .proc = music_main_ui_proc,   .presenter = &g_music_ui_presenter,    .fps = DEF_UI_FPS },
 	{ .id = CLOCK_SCENE,       .proc = clock_main_ui_proc,   .presenter = &g_desktop_ui_presenter,  .fps = DEF_UI_FPS },
 	{ .id = ALIPAY_MAIN_SCENE, .proc = alipay_main_ui_proc,  .presenter = &g_alipay_view_presenter, .fps = DEF_UI_FPS },
+#ifndef CONFIG_P4_R15_TRIM
 	{ .id = HEART_SCENE,       .proc = heart_main_ui_proc,   .presenter = &g_desktop_ui_presenter,  .fps = DEF_UI_FPS },
+#endif
 	{ .id = WXPAY_MAIN_SCENE,  .proc = wxpay_main_ui_proc,   .presenter = &g_wxpay_view_presenter,  .fps = DEF_UI_FPS },
+#ifndef CONFIG_P4_R15_TRIM
 	{ .id = SPORT_SCENE,       .proc = sport_main_ui_proc,   .presenter = &g_desktop_ui_presenter,  .fps = DEF_UI_FPS },
+#endif
 	{ .id = CTRL_SCENE,        .proc = ctrl_main_ui_proc,    .presenter = &g_desktop_ui_presenter,  .fps = DEF_UI_FPS },
 	{ .id = MESSAGE_SCENE,     .proc = message_main_ui_proc, .presenter = &g_desktop_ui_presenter,  .fps = DEF_UI_FPS },
 };
 
+#ifndef CONFIG_P4_R15_TRIM
 static const app_ui_scene_info_t s_health_scenes[] = {
 	{ .id = BP_SCENE,   .proc = health_bp_ui_proc,   .presenter = &g_bp_ui_presenter,   .fps = DEF_UI_FPS },
 	{ .id = SPO2_SCENE, .proc = health_spo2_ui_proc, .presenter = &g_spo2_ui_presenter, .fps = DEF_UI_FPS },
 };
+#endif
 
 #ifdef CONFIG_ALARM_MANAGER
 static const app_ui_scene_info_t s_alarmset_scenes[] = {
@@ -95,9 +105,11 @@ static const app_ui_scene_info_t s_clocksel_scenes[] = {
 	{ .id = CLOCKSEL_SCENE, .proc = clock_selector_ui_proc, .presenter = &g_clocksel_ui_presenter, .fps = DEF_UI_FPS },
 };
 
+#ifndef CONFIG_P4_R15_TRIM
 static const app_ui_scene_info_t s_compass_scenes[] = {
 	{ .id = COMPASS_SCENE, .proc = compass_ui_proc, .presenter = &g_compass_ui_presenter, .fps = DEF_UI_FPS },
 };
+#endif
 
 static const app_ui_scene_info_t s_power_scenes[] = {
 	{ .id = POWER_SCENE, .proc = power_ui_proc, .presenter = NULL, .fps = DEF_UI_FPS },
@@ -125,9 +137,11 @@ static const app_ui_scene_info_t s_wxpay_pay_scenes[] = {
 	{ .id = WXPAY_UNBIND_SCENE, .proc = wxpay_unbind_ui_proc, .presenter = &g_wxpay_view_presenter, .fps = DEF_UI_FPS },
 };
 
+#ifndef CONFIG_P4_R15_TRIM
 static const app_ui_scene_info_t s_gps_scenes[] = {
 	{ .id = GPS_SCENE, .proc = gps_ui_proc, .presenter = &gps_view_presenter, .fps = DEF_UI_FPS },
 };
+#endif
 
 static const app_ui_scene_info_t s_welcome_scenes[] = {
 	{ .id = WELCOME_UI, .proc = welcome_ui_proc, .presenter = NULL, .fps = DEF_UI_FPS },
@@ -166,16 +180,19 @@ static const app_ui_info_t s_ui_table[] = {
 		.main_scrl_rotated = 1,
 		.cross_scrl_overlapped = 1,
 		.back_gesture_disabled = 1,
-		.n_scenes = { 1, 4, 1, 1 },
+		/* One left, the clock itself, and one above and below stay fixed. */
+		.n_scenes = { 1, ARRAY_SIZE(s_main_scenes) - 4, 1, 1 },
 		.scenes = s_main_scenes,
 	},
 
+#ifndef CONFIG_P4_R15_TRIM
 	[HEALTH_UI] = {
 		.id = HEALTH_UI,
 		.vertical = 1,
 		.n_scenes = { 0, 1, 0, 0 },
 		.scenes = s_health_scenes,
 	},
+#endif
 
 #ifdef CONFIG_ALARM_MANAGER
 	[ALARMSET_UI] = {
@@ -218,10 +235,12 @@ static const app_ui_info_t s_ui_table[] = {
 		.scenes = s_clocksel_scenes,
 	},
 
+#ifndef CONFIG_P4_R15_TRIM
 	[COMPASS_UI] = {
 		.id = COMPASS_UI,
 		.scenes = s_compass_scenes,
 	},
+#endif
 
 	[POWER_UI] = {
 		.id = POWER_UI,
@@ -257,10 +276,12 @@ static const app_ui_info_t s_ui_table[] = {
 		.scenes = s_wxpay_pay_scenes,
 	},
 
+#ifndef CONFIG_P4_R15_TRIM
 	[GPS_UI] = {
 		.id = GPS_UI,
 		.scenes = s_gps_scenes,
 	},
+#endif
 
 	[WELCOME_UI] = {
 		.id = WELCOME_UI,

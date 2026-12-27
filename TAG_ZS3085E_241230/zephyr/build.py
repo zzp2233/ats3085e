@@ -9,6 +9,8 @@
 import os
 import sys
 import glob
+import hashlib
+from pathlib import Path
 import time
 import argparse
 import platform
@@ -670,7 +672,7 @@ def build_zephyr_app_by_keil(board, out_dir, app_dir, app_cfg_p, libname, silent
         sys.exit(1)
 
 # 构造 west build 命令，显式传入板名、应用目录和输出目录。west 通过 CMake 和 Ninja 编译、链接，生成 zephyr.elf、zephyr.map 和 zephyr.bin。
-def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent, r14=False):
+def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent, profile=None):
     build_args = ["west", "build", "-p", "auto", "-b", board, "-d", out_dir, app_dir]
     cmake_args = []
     # 只有选中的配置子目录实际提供 prj.conf 时，才通过 -DCONF_FILE 显式指定；其余情况沿用工程配置搜索规则。
@@ -684,16 +686,17 @@ def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent,
     env = os.environ.copy()
     env["ZEPHYR_BASE"] = sdk_root
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    if r14:
+    if profile in ("R14", "R15"):
         # 使用原 R14 的本机设备配置。源码和日志不保存密钥内容。
         key = os.environ.get("P4_DEVICE_KEY_FILE") or os.path.join(
             os.path.dirname(sdk_root_parent), ".local", "p4_local_direct", "device_key.bin")
         if not os.path.isfile(key) or not 1 <= os.path.getsize(key) <= 128:
-            sys.exit("R14 requires a local P4_DEVICE_KEY_FILE (1-128 raw bytes). "
+            sys.exit(profile + " requires a local P4_DEVICE_KEY_FILE (1-128 raw bytes). "
                      "Use --standard for the original SDK build.")
         cache_dir = os.path.join(out_dir, ".cache").replace(os.sep, "/")
         cmake_args.extend([
             "-DUSER_CACHE_DIR=" + cache_dir,
+            "-DP4_R15_TRIM=" + ("ON" if profile == "R15" else "OFF"),
             "-DP4_R14_DIAG=ON", "-DP4_READER=ON", "-DP4_LOCAL_UPLOAD=ON",
             "-DP4_LOCAL_FAULT_TEST=ON",
             "-DP4_DEVICE_KEY_FILE=" + os.path.abspath(key).replace(os.sep, "/"),
@@ -702,19 +705,59 @@ def build_zephyr_app_by_gcc(board, out_dir, app_dir, app_cfg_p, libname, silent,
         build_args.extend(["--"] + cmake_args)
 
     # 在 SDK 的 zephyr 工作目录执行，编译失败时终止脚本，避免进入常规打包路径。
-    print("Build:", subprocess.list2cmdline(build_args), flush=True)
+    print("Build:", subprocess.list2cmdline(
+        [arg for arg in build_args if not arg.startswith("-DP4_DEVICE_KEY_FILE=")]), flush=True)
     ret = subprocess.call(build_args, cwd=sdk_root, env=env)
     if ret != 0:
         print("\n bulid error\n")
         sys.exit(1)
 
 
+def verify_reader_build(root, board, app, profile, menu=False):
+    """Check the selected tree before opening menuconfig or packaging it."""
+    cache = root / "CMakeCache.txt"
+    config = root / "zephyr" / ".config"
+    if not cache.is_file() or not config.is_file():
+        sys.exit("Build " + profile + " first: missing cache or configuration")
+    values = dict(re.findall(r"^(\w+):\w+=(.*)$", cache.read_text(encoding="utf-8"), re.M))
+    diag = profile != "standard"
+    trim = profile == "R15"
+    if (values.get("BOARD") != board or Path(values.get("CMAKE_HOME_DIRECTORY", "")) != Path(app)
+            or values.get("P4_R15_TRIM", "OFF") != ("ON" if trim else "OFF")
+            or any(values.get(k) != ("ON" if diag else "OFF")
+                   for k in ("P4_R14_DIAG", "P4_READER", "P4_LOCAL_UPLOAD"))
+            or (diag and values.get("P4_LOCAL_FAULT_TEST") != "ON")):
+        sys.exit("Wrong build cache for " + profile)
+    if menu:
+        return
+    enabled = set(config.read_text(encoding="utf-8").splitlines())
+    watch_options = ("MANAGER", "SERVICE", "ALGO", "HAL", "TASK_CFG", "TASK_POLL",
+                     "HR_HX3605", "ALGO_HR_HX3605", "ALGO_MOTION_CYWEE",
+                     "ACC_QMA6100", "ACC_STK8321")
+    if (("CONFIG_P4_R15_TRIM=y" in enabled) != trim
+            or (diag and any((f"CONFIG_SENSOR_{k}=y" in enabled) != (not trim)
+                             for k in watch_options))):
+        sys.exit("Wrong sensor configuration for " + profile)
+    binary = config.with_name("zephyr.bin")
+    if not binary.is_file() or not binary.stat().st_size:
+        sys.exit("Missing zephyr.bin for " + profile)
+    data = binary.read_bytes()
+    for target in ("R14", "R15"):
+        if (("P4 BUILD " + target + " ").encode() in data) != (target == profile):
+            sys.exit("Wrong zephyr.bin for " + profile)
+    return profile + " " + hashlib.sha256(data).hexdigest() + " " + hashlib.sha256(config.read_bytes()).hexdigest()
+
+
+def firmware_outputs(root):
+    return {p: (p.stat().st_mtime_ns, p.stat().st_size)
+            for p in (root / "_firmware").glob("*.fw") if p.stat().st_size}
+
+
 # 对已有 out_dir 调用 west 的 menuconfig 目标，交互查看或调整该次构建的 Kconfig 配置。
 def build_zephyr_menuconfig(out_dir):
-    build_args = "west build -d " + out_dir
-    build_args += " -t menuconfig"
-    print("\n bulid cmd:%s \n\n" %(build_args))
-    ret = os.system(build_args)
+    build_args = ["west", "build", "-d", out_dir, "-t", "menuconfig"]
+    print("Menu:", subprocess.list2cmdline(build_args), flush=True)
+    ret = subprocess.call(build_args, cwd=sdk_root, env=dict(os.environ, ZEPHYR_BASE=sdk_root))
     if ret != 0:
         print("\n bulid error\n")
         sys.exit(1)
@@ -735,8 +778,9 @@ def main(argv):
     parser.add_argument('-u', dest="test", help="build test, default build applicaction", action="store_true", required=False)
     parser.add_argument('-k', dest="bkeil", help="build by keil, default by gcc ", action="store_true", required=False)
 
-    parser.add_argument('--standard', action="store_true",
-                        help="use the original SDK build instead of P4 R14 on the reader board")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument('--standard', action="store_true", help="use the original SDK build")
+    profiles.add_argument('--r14', action="store_true", help="restore P4 R14 sensors (default: R15 trim)")
     print("build")
     args = parser.parse_args()
 
@@ -828,15 +872,19 @@ def main(argv):
 
     # outdir 属于所选应用，每个板型在其下有独立输出目录。-c 在这里清理整个应用的 outdir。
     sdk_out = os.path.join(application_path, "outdir")
-    # R14 使用独立目录，避免普通版已有的 CMake 缓存以及仅打包时的旧镜像。
-    r14 = (not (args.standard or args.sample or args.test or args.bkeil)
-           and application == "bt_watch_no_psram" and not sub_app and not app_conf
-           and board_conf == "ats3085e_dev_watch_ext_nor")
-    sdk_build = os.path.join(sdk_out, board_conf + ("_r14" if r14 else ""))
-    if r14:
-        print("P4 R14 DIAG | DATA 8 MHz | PAIR 4 MHz | clock default OFF | private firmware")
-        if args.pack and not os.path.isfile(os.path.join(sdk_build, "zephyr", "zephyr.bin")):
-            sys.exit("Build R14 before using pack-only mode.")
+    profile = None
+    if (not (args.sample or args.test or args.bkeil)
+            and application == "bt_watch_no_psram" and not sub_app and not app_conf
+            and board_conf == "ats3085e_dev_watch_ext_nor"):
+        profile = "standard" if args.standard else ("R14" if args.r14 else "R15")
+    elif args.r14:
+        parser.error("--r14 requires the default GCC reader application and board")
+    suffix = "_" + profile.lower() if profile in ("R14", "R15") else ""
+    sdk_build = os.path.join(sdk_out, board_conf + suffix)
+    root = Path(sdk_build)
+    stamp = root / ".reader-build"
+    if suffix:
+        print("P4", profile, "DIAG | DATA 8 MHz | PAIR 4 MHz | clock default OFF | private firmware", flush=True)
     if args.clear == True:
         print("\n Clean build out=%s \n\n"  %(sdk_out))
         if os.path.exists(sdk_out) == True:
@@ -846,8 +894,11 @@ def main(argv):
 
     # menuconfig 使用已有板型构建目录，此分支结束后不继续打包。
     if args.menuconfig == True:
+        if profile:
+            verify_reader_build(root, board_conf, application_path, profile, menu=True)
         if os.path.exists(sdk_build) == True:
             build_zephyr_menuconfig(sdk_build)
+            sys.exit(0)
         else:
             print("please build")
         sys.exit(1)
@@ -866,13 +917,32 @@ def main(argv):
     #build_zephyr_app(board_conf, sdk_build_boot, sdk_mcuboot_app_path)
     # -p 跳过编译步骤；默认 GCC 路径在 west 成功返回后继续打包。
     if args.pack == False:
+        if profile and stamp.exists():
+            stamp.unlink()  # a failed build must not leave an eligible old package input
         if args.bkeil == True:
             build_zephyr_app_by_keil(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent)
         else:
-            build_zephyr_app_by_gcc(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent, r14)
+            build_zephyr_app_by_gcc(board_conf, sdk_build, application_path, application_cfg_reldir, args.libname, args.silent, profile)
+
+    if profile:
+        identity = verify_reader_build(root, board_conf, application_path, profile)
+        if args.pack:
+            if not stamp.is_file() or stamp.read_text() != identity:
+                sys.exit("Rebuild " + profile + " first: unverified or changed package input")
+        else:
+            stamp.write_text(identity)
+        if (Path(board_conf_path) / "sign-img" / "app.bin").is_file():
+            sys.exit("Refusing to replace the selected reader image with sign-img/app.bin")
+        previous = firmware_outputs(root)
 
     # 使用同一应用、板型及输出目录，保证打包函数从这一轮指定的位置取输入。
     build_firmware(board_conf, sdk_build, board_conf_path, application_path, os.path.join(application_path, application_cfg_reldir))
+    if profile:
+        fresh = [p for p, state in firmware_outputs(root).items() if previous.get(p) != state]
+        if not fresh:
+            sys.exit("No new firmware produced for " + profile)
+        for path in fresh:
+            print("Built", profile, path)
     print("build finished")
 
 

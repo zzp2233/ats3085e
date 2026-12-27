@@ -32,10 +32,18 @@ static void _applist_unload_resource(applist_ui_data_t *data);
 static const uint32_t pic_grp_ids[] = {
 	RES_STOPWATCH, RES_ALARMCLOCK, RES_TIMER, RES_PHONE_ON,
 	RES_VIBRATION_ON, RES_AOD_ON, RES_RECOVERY, RES_POWEROFF,
-	RES_ALIPAY, RES_WXPAY, RES_GPS, RES_TEST_LONGVIEW, RES_COMPASS,
+	RES_ALIPAY, RES_WXPAY,
+#ifndef CONFIG_P4_R15_TRIM
+	RES_GPS, RES_TEST_LONGVIEW,
+	RES_COMPASS,
+#endif
 	RES_VIEW_MODE, RES_VIBRATION_SETTING ,RES_PHONE_OFF, 
 	RES_VIBRATION_OFF, RES_AOD_OFF,
 };
+
+#ifdef CONFIG_P4_R15_TRIM
+BUILD_ASSERT(ARRAY_SIZE(pic_grp_ids) == NUM_ICONS, "applist icon count");
+#endif
 
 static const applist_view_cb_t * const sp_view_callbacks[] = {
 	[APPLIST_MODE_LIST] = &g_applist_list_view_cb,
@@ -325,6 +333,7 @@ void applist_btn_event_def_handler(lv_event_t * e)
 	case ALARMCLOCK_IDX:
 		presenter->open_alarmclock();
 		break;
+#ifndef CONFIG_P4_R15_TRIM
 	case COMPASS_IDX:
 		presenter->open_compass();
 		break;
@@ -332,15 +341,18 @@ void applist_btn_event_def_handler(lv_event_t * e)
 		/* TEST: open test long view */
 		presenter->open_longview();
 		break;
+#endif
 	case ALIPAY_IDX:
 		presenter->open_alipay();
 		break;
 	case WXPAY_IDX:
 		presenter->open_wxpay();
 		break;
+#ifndef CONFIG_P4_R15_TRIM
 	case GPS_IDX:
 		presenter->open_gps();
 		break;
+#endif
 	case VIEWMODE_IDX:
 		//app_ui_paint(VIEWMODE_IDX, NULL); /* just a flag */
 		presenter->open_setting();

@@ -17,6 +17,12 @@ FILE(GLOB longlist_src longlist/*.c)
 FILE(GLOB power_src power/*.c)
 FILE(GLOB stopwatch_src stopwatch/*.c)
 
+if(CONFIG_P4_R15_TRIM)
+  list(FILTER desktop_src EXCLUDE REGEX "/(heart|sport)_scene[.]c$")
+  list(FILTER applist_src EXCLUDE REGEX "/compass_(ui|presenter)[.]c$")
+  set(health_src "")
+endif()
+
 target_sources(app PRIVATE
 	alarm_set_ui.c
 	power_ui.c
@@ -35,7 +41,9 @@ target_sources(app PRIVATE
 target_include_directories(app PRIVATE .)
 
 add_subdirectory(alipay)
-add_subdirectory(gps)
+if(NOT CONFIG_P4_R15_TRIM)
+  add_subdirectory(gps)
+endif()
 add_subdirectory(vibration)
 
 endif()

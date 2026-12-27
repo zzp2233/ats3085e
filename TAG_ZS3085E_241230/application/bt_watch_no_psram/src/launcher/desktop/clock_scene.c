@@ -21,11 +21,13 @@
 		((1000 - LV_INDEV_DEF_LONG_PRESS_TIME) / LV_INDEV_DEF_LONG_PRESS_REP_TIME)
 
 enum {
+#ifndef CONFIG_P4_R15_TRIM
 	INFO_STEPCOUNT = 0,
 	INFO_HEARTRATE,
 	INFO_CALORIES,
 	INFO_DISTANCE,
 	INFO_SLEEPTIME,
+#endif
 
 	INFO_BATTERY,
 
@@ -43,11 +45,13 @@ typedef struct {
 	lvgl_res_group_t grp_hour;
 	lvgl_res_group_t grp_minute;
 	lvgl_res_group_t grp_second;
+#ifndef CONFIG_P4_R15_TRIM
 	lvgl_res_group_t grp_stepcount;
 	lvgl_res_group_t grp_heartrate;
 	lvgl_res_group_t grp_calories;
 	lvgl_res_group_t grp_distance;
 	lvgl_res_group_t grp_sleeptime;
+#endif
 	lvgl_res_group_t grp_battery;
 	lvgl_res_group_t grp_temperature;
 
@@ -63,8 +67,10 @@ typedef struct {
 	uint8_t tm_mday;
 	uint8_t tm_mon;
 	uint16_t tm_year;
+#ifndef CONFIG_P4_R15_TRIM
 	uint32_t distance;
 	uint32_t sleep_time;
+#endif
 
 	lv_obj_t *obj_clock;
 	lv_obj_t *obj_info[NUM_INFO];
@@ -79,11 +85,13 @@ typedef struct {
 	lv_img_dsc_t *img_tm_min;  /* 0~9 */
 	lv_img_dsc_t *img_tm_sec;  /* 0~9 */
 
+#ifndef CONFIG_P4_R15_TRIM
 	lv_img_dsc_t *img_stepcount; /* 0~9 */
 	lv_img_dsc_t *img_heartrate; /* 0~9 */
 	lv_img_dsc_t *img_calories;  /* 0~9 */
 	lv_img_dsc_t *img_distance;  /* 0~9 . k m */
 	lv_img_dsc_t *img_sleeptime; /* 0~9 h m */
+#endif
 	lv_img_dsc_t *img_battery;   /* 0~9 */
 	lv_img_dsc_t *img_temperature; /* 0~9 */
 
@@ -110,6 +118,7 @@ static const uint32_t pic_weather_ids[] = {
 	PIC_HEAVYSNOW, PIC_THUNDERSTORM, PIC_CLEAR_TO_OVERCAST,
 };
 
+#ifndef CONFIG_P4_R15_TRIM
 static const uint32_t pic_distance_ids[] = {
 	PIC_0, PIC_1, PIC_2, PIC_3, PIC_4, PIC_5, PIC_6, PIC_7, PIC_8, PIC_9, PIC_DOT, PIC_K, PIC_M,
 };
@@ -117,6 +126,7 @@ static const uint32_t pic_distance_ids[] = {
 static const uint32_t pic_sleeptime_ids[] = {
 	PIC_0, PIC_1, PIC_2, PIC_3, PIC_4, PIC_5, PIC_6, PIC_7, PIC_8, PIC_9, PIC_H, PIC_M,
 };
+#endif
 
 static const uint32_t str_ids[] = { STR_DATE, STR_LUNAR };
 
@@ -208,6 +218,7 @@ static int _clock_load_resource(clock_ui_data_t * data, clock_ui_res_t * tmp_res
 	lvgl_res_load_pictures_from_scene(&data->scene, &pic_id,
 			&data->img_tm_colon, &tmp_res->pt_colon, 1);
 
+#ifndef CONFIG_P4_R15_TRIM
 	/* step count */
 	_load_pictures(&data->scene, RES_STEP_COUNT, &tmp_res->grp_stepcount,
 			pic_common_ids, 10, &data->img_stepcount);
@@ -223,6 +234,7 @@ static int _clock_load_resource(clock_ui_data_t * data, clock_ui_res_t * tmp_res
 	/* sleep time */
 	_load_pictures(&data->scene, RES_SLEEP_TIME, &tmp_res->grp_sleeptime,
 			pic_sleeptime_ids, ARRAY_SIZE(pic_sleeptime_ids), &data->img_sleeptime);
+#endif
 	/* battery */
 	_load_pictures(&data->scene, RES_BATTERY, &tmp_res->grp_battery,
 			pic_common_ids, 10, &data->img_battery);
@@ -255,11 +267,13 @@ static void _clock_unload_resource(clock_ui_data_t * data)
 	_unload_pictures(&data->img_tm_hour, data->is_digital ? 10 : 1);
 	_unload_pictures(&data->img_tm_min, data->is_digital ? 10 : 1);
 	_unload_pictures(&data->img_tm_sec, data->is_digital ? 10 : 1);
+#ifndef CONFIG_P4_R15_TRIM
 	_unload_pictures(&data->img_stepcount, 10);
 	_unload_pictures(&data->img_heartrate, 10);
 	_unload_pictures(&data->img_calories, 10);
 	_unload_pictures(&data->img_distance, ARRAY_SIZE(pic_distance_ids));
 	_unload_pictures(&data->img_sleeptime, ARRAY_SIZE(pic_sleeptime_ids));
+#endif
 	_unload_pictures(&data->img_battery, 10);
 	_unload_pictures(&data->img_temperature, 10);
 
@@ -378,6 +392,7 @@ static int _clock_create(lv_obj_t * scr, const desktop_ui_presenter_t * presente
 		}
 	}
 
+#ifndef CONFIG_P4_R15_TRIM
 	if (data->img_stepcount) {
 		data->obj_info[INFO_STEPCOUNT] = img_number_create(data->obj_clock);
 		if (data->obj_info[INFO_STEPCOUNT]) {
@@ -404,6 +419,7 @@ static int _clock_create(lv_obj_t * scr, const desktop_ui_presenter_t * presente
 			img_number_set_src(data->obj_info[INFO_CALORIES], data->img_calories, 10);
 		}
 	}
+#endif
 
 	if (data->img_battery) {
 		data->obj_info[INFO_BATTERY] = img_number_create(data->obj_clock);
@@ -424,6 +440,7 @@ static int _clock_create(lv_obj_t * scr, const desktop_ui_presenter_t * presente
 		}
 	}
 
+#ifndef CONFIG_P4_R15_TRIM
 	if (data->img_distance) {
 		data->obj_info[INFO_DISTANCE] = img_label_create(data->obj_clock);
 		if (data->obj_info[INFO_DISTANCE]) {
@@ -443,6 +460,7 @@ static int _clock_create(lv_obj_t * scr, const desktop_ui_presenter_t * presente
 			img_label_set_src(data->obj_info[INFO_SLEEPTIME], data->img_sleeptime, ARRAY_SIZE(pic_sleeptime_ids));
 		}
 	}
+#endif
 
 	if (data->grp_weather.width > 0) {
 		data->obj_info[INFO_WEATHER] = anim_img_create(data->obj_clock);
@@ -554,12 +572,14 @@ static int _clock_paint(lv_obj_t * scr, bool forced)
 		}
 	}
 
+#ifndef CONFIG_P4_R15_TRIM
 	if (data->obj_info[INFO_STEPCOUNT])
 		img_number_set_value(data->obj_info[INFO_STEPCOUNT], presenter->get_step_count(), 0);
 	if (data->obj_info[INFO_HEARTRATE])
 		img_number_set_value(data->obj_info[INFO_HEARTRATE], presenter->get_heart_rate(), 0);
 	if (data->obj_info[INFO_CALORIES])
 		img_number_set_value(data->obj_info[INFO_CALORIES], presenter->get_calories(), 0);
+#endif
 	if (data->obj_info[INFO_BATTERY])
 		img_number_set_value(data->obj_info[INFO_BATTERY], presenter->get_battery_percent(), 0);
 	if (data->obj_info[INFO_TEMPERATURE])
@@ -568,6 +588,7 @@ static int _clock_paint(lv_obj_t * scr, bool forced)
 	if (data->obj_info[INFO_WEATHER]) /* update weather */
 		anim_img_play_static(data->obj_info[INFO_WEATHER], presenter->get_weather());
 
+#ifndef CONFIG_P4_R15_TRIM
 	/* update distance */
 	if (data->obj_info[INFO_DISTANCE]) {
 		uint32_t value = presenter->get_distance() / 10;
@@ -598,6 +619,7 @@ static int _clock_paint(lv_obj_t * scr, bool forced)
 			img_label_set_text(data->obj_info[INFO_SLEEPTIME], buf, count);
 		}
 	}
+#endif
 
 	return 0;
 }

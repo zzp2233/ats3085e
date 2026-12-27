@@ -16,7 +16,9 @@
 #endif
 #include "applist_ui.h"
 #include "../alipay/alipay_ui.h"
+#ifndef CONFIG_P4_R15_TRIM
 #include "../gps/gps_ui.h"
+#endif
 #include "../clock_selector/clock_selector.h"
 #include "launcher_app.h"
 #include "../vibration/vibration_ui.h"
@@ -48,11 +50,15 @@ static bool _applist_view_aod_mode_is_on(void);
 static void _applist_view_toggle_aod_mode(void);
 static void _applist_view_open_stopwatch(void);
 static void _applist_view_open_alarm(void);
+#ifndef CONFIG_P4_R15_TRIM
 static void _applist_view_open_compass(void);
 static void _applist_view_open_longview(void);
+#endif
 static void _applist_view_open_alipay(void);
 static void _applist_view_open_wxpay(void);
+#ifndef CONFIG_P4_R15_TRIM
 static void _applist_view_open_gps(void);
+#endif
 static void _applist_view_open_vib_set(void);
 static void _applist_view_open_setting(void);
 static void _applist_set_scroll_anim_mode(int mode);
@@ -73,11 +79,15 @@ const applist_ui_presenter_t g_applist_ui_presenter = {
 	.toggle_aod_mode = _applist_view_toggle_aod_mode,
 	.open_stopwatch = _applist_view_open_stopwatch,
 	.open_alarmclock = _applist_view_open_alarm,
+#ifndef CONFIG_P4_R15_TRIM
 	.open_compass = _applist_view_open_compass,
 	.open_longview = _applist_view_open_longview,
+#endif
 	.open_alipay = _applist_view_open_alipay,
 	.open_wxpay = _applist_view_open_wxpay,
+#ifndef CONFIG_P4_R15_TRIM
 	.open_gps = _applist_view_open_gps,
+#endif
 	.open_vib_set = _applist_view_open_vib_set,
 	.open_setting = _applist_view_open_setting,
 	.set_scroll_anim_mode = _applist_set_scroll_anim_mode,
@@ -203,6 +213,7 @@ static void _applist_view_open_alarm(void)
 #endif
 }
 
+#ifndef CONFIG_P4_R15_TRIM
 static void _applist_view_open_compass(void)
 {
 	/* FIXME: COMPASS_UI requires rotation which consumes too much memory */
@@ -212,6 +223,7 @@ static void _applist_view_open_compass(void)
 static void _applist_view_open_longview(void)
 {
 }
+#endif
 
 static void _applist_view_open_alipay(void)
 {
@@ -223,10 +235,12 @@ static void _applist_view_open_wxpay(void)
 	wxpay_ui_enter(LV_SCR_LOAD_ANIM_ZOOM_IN);
 }
 
+#ifndef CONFIG_P4_R15_TRIM
 static void _applist_view_open_gps(void)
 {
 	gps_ui_enter(LV_SCR_LOAD_ANIM_ZOOM_IN);
 }
+#endif
 
 static void _applist_view_open_vib_set(void)
 {

@@ -42,10 +42,12 @@ typedef struct {
 	uint16_t alarm_en : 1;/*0--normal, 1--alarm enable*/
 	uint16_t suspended : 2;/*0--active, 1--early-suspended, 2--suspended */
 
+#ifndef CONFIG_P4_R15_TRIM
 	uint32_t step_count;
 	uint32_t heart_rate;
 	uint32_t calories;
 	uint32_t bearing;
+#endif
 #ifdef CONFIG_SENSOR_MANAGER
 	sensor_res_t sensor_res;
 #endif

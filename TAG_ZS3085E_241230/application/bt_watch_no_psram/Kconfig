@@ -23,6 +23,13 @@ source "Kconfig.zephyr"
 
 menu "App Configuration"
 
+config P4_R15_TRIM
+    bool "Reader without watch sensor services"
+    depends on BOARD_ATS3085E_DEV_WATCH_EXT_NOR
+    help
+      Selected by the P4 R15 overlay. Keep GPIO wake and board power
+      independent of the watch sensor service on this board.
+
 # 应用线程优先级的默认值为 10；配置可由应用或板级输入覆盖。
 config APP_PRIORITY
     int

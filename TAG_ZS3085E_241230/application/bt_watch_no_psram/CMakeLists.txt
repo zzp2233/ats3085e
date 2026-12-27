@@ -9,6 +9,7 @@ cmake_minimum_required(VERSION 3.13.1)
 option(P4_LOCAL_UPLOAD "Enable P4 upload from a local recording and manifest" OFF)
 option(P4_READER "P4 FILE10 reader with clock refresh disabled" OFF)
 option(P4_R14_DIAG "Enable R14 comparison commands and scheduler tracing" OFF)
+option(P4_R15_TRIM "Remove watch sensors on the P4 reader" OFF)
 if(P4_R14_DIAG)
   set(P4_READER ON)
   set(P4_LOCAL_FAULT_TEST ON)
@@ -26,10 +27,27 @@ endif()
 if(P4_LOCAL_UPLOAD AND p4_local_board MATCHES "^ats3085e_dev_watch_ext_nor(_i8)?$")
   list(INSERT OVERLAY_CONFIG 0 "${CMAKE_CURRENT_LIST_DIR}/p4_local_ext_nor.conf")
 endif()
+if(P4_R15_TRIM)
+  if(NOT P4_R14_DIAG OR NOT p4_local_board STREQUAL "ats3085e_dev_watch_ext_nor")
+    message(FATAL_ERROR "R15 requires the P4 diagnostic reader on ats3085e_dev_watch_ext_nor")
+  endif()
+  list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/p4_r15_trim.conf")
+endif()
 
 # 沿 ZEPHYR_BASE 查找当前 SDK 的构建规则，Zephyr 在配置阶段提供 app 目标。
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bt_watch_no_psram)
+
+if(P4_R15_TRIM)
+  if(NOT CONFIG_P4_R15_TRIM OR CONFIG_SENSOR_MANAGER OR CONFIG_SENSOR_SERVICE
+     OR CONFIG_SENSOR_HAL OR CONFIG_SENSOR_ALGO OR CONFIG_EPD_SPI3
+     OR NOT CONFIG_SENSOR OR NOT CONFIG_GPIO OR NOT CONFIG_I2C
+     OR NOT CONFIG_INPUT_DEV_ACTS_TP_KEY OR NOT CONFIG_SLEEP_FUNC_IN_SRAM)
+    message(FATAL_ERROR "Invalid R15 sensor, touch or sleep configuration")
+  endif()
+elseif(CONFIG_P4_R15_TRIM)
+  message(FATAL_ERROR "Select the reader overlay with P4_R15_TRIM=ON")
+endif()
 
 # 下列头文件目录对 app 自身有效，供预编译蓝牙生产测试库的调用端编译。
 target_include_directories(app PRIVATE

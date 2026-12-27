@@ -762,10 +762,12 @@ static void _launcher_key_event_handle(uint16_t view_id, uint32_t event)
 			return;
 		}
 
+#ifndef CONFIG_P4_R15_TRIM
 		if (cur_ui == APPLIST_UI) {
 			app_ui_stack_forward(HEALTH_UI, DEF_UI_LOAD_ANIM_TYPE);
 			return;
 		}
+#endif
 
 		/* go back to MAIN_UI */
 		app_ui_stack_back_home((cur_ui == CLOCKSEL_UI || cur_ui == POWER_UI) ?
@@ -777,7 +779,11 @@ static void _launcher_key_event_handle(uint16_t view_id, uint32_t event)
 		uint8_t anim_type = DEF_UI_LOAD_ANIM_TYPE;
 		if (cur_ui == POWER_UI)
 			anim_type = APP_UI_LOAD_ANIM_NONE;
-		else if (cur_ui != HEALTH_UI && app_ui_stack_prev(NULL) == APPLIST_UI)
+		else if (app_ui_stack_prev(NULL) == APPLIST_UI
+#ifndef CONFIG_P4_R15_TRIM
+				&& cur_ui != HEALTH_UI
+#endif
+		)
 			anim_type = APP_UI_LOAD_ANIM_ZOOM_OUT;
 
 		app_ui_stack_back_gestured(anim_type);

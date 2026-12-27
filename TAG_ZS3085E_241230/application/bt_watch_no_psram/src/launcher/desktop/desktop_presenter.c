@@ -33,11 +33,13 @@
  *  STATIC PROTOTYPES
  **********************/
 static void _get_time(struct rtc_time * time);
+#ifndef CONFIG_P4_R15_TRIM
 static uint32_t _get_heart_rate(void);
 static uint32_t _get_step_count(void);
 static uint32_t _get_calories(void);
 static uint32_t _get_sleep_time(void);
 static uint32_t _get_distance(void);
+#endif
 static uint8_t _get_temperature(void);
 static uint8_t _get_weather(void);
 static uint8_t _get_battery_percent(void);
@@ -52,11 +54,13 @@ static int _open_clock_preview(void);
 const desktop_ui_presenter_t g_desktop_ui_presenter = {
 	.get_time = _get_time,
 	.get_clock_id = clocksel_get_current_id,
+#ifndef CONFIG_P4_R15_TRIM
 	.get_heart_rate = _get_heart_rate,
 	.get_step_count = _get_step_count,
 	.get_calories = _get_calories,
 	.get_sleep_time = _get_sleep_time,
 	.get_distance = _get_distance,
+#endif
 	.get_temperature = _get_temperature,
 	.get_weather = _get_weather,
 	.get_battery_percent = _get_battery_percent,
@@ -93,6 +97,7 @@ static uint8_t _get_battery_percent(void)
 #endif
 }
 
+#ifndef CONFIG_P4_R15_TRIM
 static uint32_t _get_heart_rate(void)
 {
 	launcher_app_t *app = launcher_app_get();
@@ -121,6 +126,7 @@ static uint32_t _get_distance(void)
 {
 	return 12345;
 }
+#endif
 
 static uint8_t _get_temperature(void)
 {

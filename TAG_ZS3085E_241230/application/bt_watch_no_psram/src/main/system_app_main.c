@@ -37,6 +37,11 @@
 #ifdef CONFIG_SENSOR_MANAGER
 #include <sensor_manager.h>    /* 提供活动识别、抬手等算法的使能接口。 */
 #endif
+#ifdef CONFIG_P4_R15_TRIM
+#include <board.h>
+#include <drivers/gpio.h>
+#include <linker/linker-defs.h>
+#endif
 
 #ifndef CONFIG_SIMULATOR
 #include <drivers/power_supply.h>    /* 实板的充电消息使用电源驱动定义的事件码。 */
@@ -60,6 +65,48 @@
 
 /* 前台应用线程共用这块按架构栈指针对齐的存储区；本文件末尾登记的常驻 main 使用另一块 z_main_stack。 */
 char __aligned(ARCH_STACK_PTR_ALIGN) share_stack_area[CONFIG_APP_STACKSIZE];
+
+#ifdef CONFIG_P4_R15_TRIM
+/* The sensor service used to own GPIO wake. Only acknowledge the touch bit
+ * on this shared W1C register, even if another source is pending too. */
+__sleepfunc static enum WK_CB_RC reader_gpio_wake(enum S_WK_SRC_TYPE src)
+{
+    const uint32_t reg = GPION_IRQ_PD(CONFIG_TPKEY_GPIO_ISR_NUM);
+    const uint32_t mask = GPIO_BIT(CONFIG_TPKEY_GPIO_ISR_NUM);
+
+    if (src != SLEEP_WK_SRC_GPIO || !(sys_read32(reg) & mask))
+        return WK_CB_CARELESS;
+
+    sys_write32(mask, reg);
+    return WK_CB_RUN_SYSTEM;
+}
+
+__sleepfunc static enum WK_RUN_TYPE reader_wake_prepare(enum S_WK_SRC_TYPE src)
+{
+    return WK_RUN_IN_NOR;
+}
+
+static __act_s2_sleep_data struct sleep_wk_fun_data reader_wake = {
+    .wk_cb = reader_gpio_wake,
+    .wk_prep = reader_wake_prepare,
+};
+
+/* Called once from main, never from BT ready, focus or resume. */
+static void reader_board_init(void)
+{
+    /* Preserve the output formerly asserted by sensor_io_init before ID
+     * probing. Do not power down an unverified board rail. */
+    const unsigned pin = CONFIG_SENSOR_HR_POWER_GPIO;
+    const struct device *port = device_get_binding(CONFIG_GPIO_PIN2NAME(pin));
+    int power_rc = port ? gpio_pin_configure(port, pin % 32, GPIO_OUTPUT_HIGH) : -ENODEV;
+    int wake_rc = sleep_register_wk_callback(SLEEP_WK_SRC_GPIO, &reader_wake);
+
+    sys_s3_wksrc_set(SLEEP_WK_SRC_GPIO);
+    printk("P4 BUILD R15 TRIM gpio22_rc=%d tp_wake_rc=%d\n", power_rc, wake_rc);
+    if (power_rc || wake_rc)
+        SYS_LOG_ERR("Reader GPIO initialization failed");
+}
+#endif
 
 /**
  * @brief    按编译配置输出系统库版本，供启动串口核对库信息。
@@ -520,6 +567,11 @@ int main(void)
     system_input_handle_init();
 
     system_init();                       /* 执行系统管理框架的初始化。 */
+#ifdef CONFIG_P4_R15_TRIM
+    reader_board_init();
+#elif P4_R14_DIAG
+    printk("P4 BUILD R14 DIAG sensors=on\n");
+#endif
 
 #if defined(CONFIG_UI_MANAGER)
     app_ui_init();                       /* 若启用 UI，在输入处理准备好后初始化应用界面。 */

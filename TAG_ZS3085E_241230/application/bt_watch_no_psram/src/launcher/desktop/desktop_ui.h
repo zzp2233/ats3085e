@@ -48,11 +48,13 @@ enum {
 typedef struct {
 	void (*get_time)(struct rtc_time * time);
 	uint8_t (*get_clock_id)(void);
+#ifndef CONFIG_P4_R15_TRIM
 	uint32_t (*get_heart_rate)(void);
 	uint32_t (*get_step_count)(void);
 	uint32_t (*get_calories)(void);
 	uint32_t (*get_sleep_time)(void); /* in minutes */
 	uint32_t (*get_distance)(void);   /* in meters */
+#endif
 	uint8_t (*get_temperature)(void);
 	uint8_t (*get_weather)(void);
 	uint8_t (*get_battery_percent)(void);
@@ -119,9 +121,13 @@ extern const music_presenter_t g_music_ui_presenter;
 /**
  * Proc of UI scenes on MAIN_UI
  */
+#ifndef CONFIG_P4_R15_TRIM
 int sport_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);
+#endif
 int clock_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);
+#ifndef CONFIG_P4_R15_TRIM
 int heart_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);
+#endif
 int music_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);
 int ctrl_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);
 int message_main_ui_proc(void * scr, uint8_t msg_id, void * msg_data);

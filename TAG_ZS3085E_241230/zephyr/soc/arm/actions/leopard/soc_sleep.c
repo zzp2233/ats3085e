@@ -182,7 +182,9 @@ static const uint32_t backup_regs_gpio[] = {
         GPION_CTL(13),
 #endif
 
-#ifndef CONFIG_SENSOR_MANAGER
+/* R15 retains the R14 pin states, including UART2 RX on GPIO54.
+ * Removing the watch service does not release these board connections. */
+#if !defined(CONFIG_SENSOR_MANAGER) && !defined(CONFIG_P4_R15_TRIM)
         /* 加速度传感器接口。 */
         GPION_CTL(54),    /* 传感器中断。 */
         GPION_CTL(55),    /* IICMT1 时钟。 */
