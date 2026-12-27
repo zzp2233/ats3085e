@@ -58,6 +58,13 @@ static void tohex(const uint8_t *data, size_t n, char *out)
 #elif P4_SHA_RELEASE
 #include "p4_sha_verify.h"
 #include "p4_sha_release.h"
+#ifdef CONFIG_P4_W52_TRIM
+BUILD_ASSERT(P4_SHA_RELEASE_HW);
+int p4_w52_verify_local(struct p4_work *work, const struct p4_record *record)
+{
+    return verify_source(work, record, "local");
+}
+#endif
 #elif P4_SHA_OFFLINE
 #include "p4_sha_verify.h"
 #endif

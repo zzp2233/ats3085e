@@ -191,6 +191,32 @@ static uint32_t queued_at;                                                      
 static bool shutting_down;    /* 关机或重启开始后在状态锁内置位，停止接受常规请求。 */
 static struct reader_view_state view;    /* 当前已提交的阅读界面，worker 在刷新成功后替换。 */
 static atomic_t standby_armed;    /* UI 主动请求快速待机后置 1，唤醒回调或重绘通过原子操作清除。 */
+#if defined(CONFIG_P4_W52_TRIM) && P4_READER
+/* Serialize foreground requests, including physical keys. Never hold
+ * status_lock over filesystem or SPI calls. Shutdown retains its save path. */
+static bool transfer_active;
+
+int epd_transfer_begin(void)
+{
+    k_mutex_lock(&status_lock, K_FOREVER);
+    int rc = (status.running || shutting_down || transfer_active || atomic_get(&standby_armed))
+             ? -EBUSY : sys_wake_lock(FULL_WAKE_LOCK);
+    if (!rc)
+        transfer_active = true;
+    k_mutex_unlock(&status_lock);
+    return rc;
+}
+
+void epd_transfer_end(void)
+{
+    k_mutex_lock(&status_lock, K_FOREVER);
+    transfer_active = false;
+    k_mutex_unlock(&status_lock);
+    sys_wake_unlock(FULL_WAKE_LOCK);
+}
+#else
+#define transfer_active false
+#endif
 static K_SEM_DEFINE(shutdown_done, 0, 1);    /* 关机专用请求发布完成后给出一次通知，初值为 0。 */
 
 /**
@@ -247,7 +273,7 @@ static int enqueue(enum epd_request request, const char *path)
     {
         err = -EINVAL;                                                         /* 禁止未定义的枚举进入 worker。 */
     }
-    else if(status.running || shutting_down)                                                    /* running 覆盖已排队至执行结束；为 true 时不得替换 pending 或路径。 */
+    else if(status.running || shutting_down || transfer_active)                                                    /* running 覆盖已排队至执行结束；为 true 时不得替换 pending 或路径。 */
     {
         err = -EBUSY;                                                          /* 通知调用方当前请求仍在途。 */
     }
@@ -1215,7 +1241,7 @@ static void worker(void *p1, void *p2, void *p3)
         k_mutex_lock(&status_lock, K_FOREVER);
         if (timeout) {
             /* A foreground submit between the timeout and the lock owns the slot. */
-            if (status.running || shutting_down) {
+            if (status.running || shutting_down || transfer_active) {
                 k_mutex_unlock(&status_lock);    /* 放锁让提交或关机方完成状态更新。 */
                 continue;    /* 重新等待下一条通知，不消费前台槽中的操作。 */
             }

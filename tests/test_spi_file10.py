@@ -171,7 +171,9 @@ class Link:
         slave.PACKED, slave.DMA_BYTES = True, 1024
         self.s = s = SlaveModel()
         s.enable_files()
-        s.uc.mem_map(0x2100C000, 0xC000)
+        # UMA V7 now maps the full group arena in enable_files().
+        if not any(lo <= 0x2100C000 and hi >= 0x21017FFF for lo, hi, _ in s.uc.mem_regions()):
+            s.uc.mem_map(0x2100C000, 0xC000)
         malloc_address = s.symbols['malloc'] & ~1
         original_malloc = s.fs_hooks[malloc_address]
 

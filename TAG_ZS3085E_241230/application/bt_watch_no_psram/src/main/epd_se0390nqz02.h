@@ -107,4 +107,9 @@ void epd_reader_get_status(struct epd_reader_status *book, struct epd_status *pa
  */
 void epd_get_status(struct epd_status *status);
 
+#if defined(CONFIG_P4_W52_TRIM) && P4_READER
+int epd_transfer_begin(void);
+void epd_transfer_end(void);
+#endif
+
 #endif    /* 结束 EPD_SE0390NQZ02_H 头文件保护。 */

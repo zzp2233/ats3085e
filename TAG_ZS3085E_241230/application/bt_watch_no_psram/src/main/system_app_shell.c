@@ -2987,6 +2987,9 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
         SHELL_CMD(p4packed, NULL, "R14 default OFF, ready=ready-off (R13 ready was 1s), only ready-1s enables 1s: 8 <full|ready|ready-off|ready-1s|burst> or <4|8> <first|tail|groups> [crc]", shell_p4packed),
 #endif
 #elif P4_READER
+#ifdef CONFIG_P4_W52_TRIM
+        SHELL_CMD_ARG(p4local, NULL, "Offline START_SHORT /NOR:/p4large35.m4a", shell_p4local, 1, 0),
+#endif
         SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path>", shell_p4uploadfile),
 #else
         SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path> [--group200]", shell_p4uploadfile),

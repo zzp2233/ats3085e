@@ -37,6 +37,12 @@
 #ifdef CONFIG_SENSOR_MANAGER
 #include <sensor_manager.h>    /* 提供活动识别、抬手等算法的使能接口。 */
 #endif
+#ifdef CONFIG_P4_W52_TRIM
+#include <soc.h>
+#if P4_READER
+void p4_w52_report(void);
+#endif
+#endif
 #ifdef CONFIG_P4_R15_TRIM
 #include <board.h>
 #include <drivers/gpio.h>
@@ -569,6 +575,15 @@ int main(void)
     system_init();                       /* 执行系统管理框架的初始化。 */
 #ifdef CONFIG_P4_R15_TRIM
     reader_board_init();
+#elif defined(CONFIG_P4_W52_TRIM)
+    /* No HX3605 rail assertion or TP on W52. Without a private callback
+     * the SoC resumes the system and the GPIO driver owns all pending bits. */
+    sys_s3_wksrc_set(SLEEP_WK_SRC_GPIO);
+#if P4_READER
+    p4_w52_report();
+#else
+    printk("W52 trim only (comparison)\n");
+#endif
 #elif P4_R14_DIAG
     printk("P4 BUILD R14 DIAG sensors=on\n");
 #endif

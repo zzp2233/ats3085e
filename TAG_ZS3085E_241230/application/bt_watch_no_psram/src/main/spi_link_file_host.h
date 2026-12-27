@@ -191,6 +191,9 @@ struct sfile_sender {
     uint32_t file10_hz, file10_data_rate, file10_pair_rate, file10_data_reg, file10_pair_reg;
 #if P4_READER && !P4_R14_DIAG
     bool first_ready;
+#ifdef CONFIG_P4_W52_TRIM
+    unsigned int first_ready_skips;
+#endif
 #endif
     uint32_t file10_read_us, file10_prep_us, file10_ready_us, file10_dma_us;
 #endif
@@ -859,7 +862,7 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
             }
 #endif
             
-            #if P4_FILE10_PUT
+            #if P4_FILE10_PUT && !defined(CONFIG_P4_W52_TRIM)
             if(x->file10_test == P4_FILE10_DROP_ACK && !x->file10_test_fired &&
                command == SFILE_GROUP_END && ret == SFILE_OK)
             {
@@ -1004,6 +1007,9 @@ static int sfile_control(struct sfile_sender *x, uint8_t command, uint32_t index
             /* Only the first matched BUSY may skip one backoff. */
             if(delivery_group && !verifying && x->first_ready && !x->half_pair)
             {
+#ifdef CONFIG_P4_W52_TRIM
+                ++x->first_ready_skips;
+#endif
                 verifying = true;
                 continue;
             }
@@ -1612,8 +1618,12 @@ static int sfile10_put_arm(struct sfile_sender *x, uint32_t first, uint32_t *arm
     const uint16_t request = ++x->request;
     if(!request || !x->paired || x->half_pair)
         return -EINVAL;
+#ifdef CONFIG_P4_W52_TRIM
+    const uint32_t cookie = SFILE10_COOKIE;
+#else
     const uint32_t cookie = x->file10_test == P4_FILE10_STALL && !x->file10_test_fired && !first ?
                             P4_FILE10_STALL_COOKIE : SFILE10_COOKIE;
+#endif
 #if P4_R14_DIAG
     if(gap_host_matches(x->tid))
         gap_host.current.arm_start = k_cycle_get_32();
@@ -1727,12 +1737,14 @@ static int sfile10_put_credits(struct sfile_sender *x, uint32_t first, unsigned 
             if(ret)
                 return ret;
             sfile10_stamp(frame, sequence, SFILE10_SLOTS, slot);
+#ifndef CONFIG_P4_W52_TRIM
             if(x->file10_test == P4_FILE10_BAD_DATA && !x->file10_test_fired && index == 17u)
             {
                 frame[SFILE_CRC_OFFSET] ^= 1u;
                 x->file10_test_fired = true;
                 shell_print(x->shell, "P4B1 DATA_CRC tid=%u block=%u", x->tid, index);
             }
+#endif
         }
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         uint32_t now = k_cycle_get_32();
@@ -2195,10 +2207,19 @@ static int sfile_send_body(struct sfile_sender *x)
         /* FINISH 之后才开始响应分页。无论正文成功与否，交还空响应区。 */
         x->file10_frames[0][0] = 0;
         x->file10_frames = NULL;
+#ifdef CONFIG_P4_W52_TRIM
+        shell_print(x->shell, "W52 FILE10 tid=%u cmd=%u skip=%u data=%u pair=%u",
+                    x->tid, x->delivery_command, x->first_ready_skips,
+                    x->file10_data_rate, x->file10_pair_rate);
+#endif
 #if P4_FILE10_PACKED_SHORT || P4_FILE10_PACKED_REAL
         const uint32_t data_hz = x->file10_hz ? x->file10_hz : P4_FILE10_DATA_HZ;
 #else
         const uint32_t data_hz = P4_FILE10_DATA_HZ;
+#endif
+#ifdef CONFIG_P4_W52_TRIM
+        if(x->delivery_command == P4_FILE10_START_SHORT)
+            return ret; /* shell_p4local reports its own terminal, never label it PUT */
 #endif
         shell_print(x->shell, "P4 FILE10 PUT tid=%u hz=%u mode=3 credits=%u invalid=%u ret=%d",
                     x->tid, data_hz, x->file10_credits, x->invalid_replies, ret);

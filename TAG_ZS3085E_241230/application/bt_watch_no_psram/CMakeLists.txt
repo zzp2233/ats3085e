@@ -9,6 +9,7 @@ cmake_minimum_required(VERSION 3.13.1)
 option(P4_LOCAL_UPLOAD "Enable P4 upload from a local recording and manifest" OFF)
 option(P4_READER "P4 FILE10 reader with clock refresh disabled" OFF)
 option(P4_R14_DIAG "Enable R14 comparison commands and scheduler tracing" OFF)
+option(P4_W52_TRIM "Keep W52 board policy without watch sensors" OFF)
 option(P4_R15_TRIM "Remove watch sensors on the P4 reader" OFF)
 if(P4_R14_DIAG)
   set(P4_READER ON)
@@ -32,11 +33,39 @@ if(P4_R15_TRIM)
     message(FATAL_ERROR "R15 requires the P4 diagnostic reader on ats3085e_dev_watch_ext_nor")
   endif()
   list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/p4_r15_trim.conf")
+elseif(P4_W52_TRIM)
+  if(NOT p4_local_board STREQUAL "ats3085e_dev_watch_ext_nor" OR P4_R14_DIAG
+     OR P4_LOCAL_FAULT_TEST OR P4_BUNDLE_DIR OR EPD_UTF8_TRIAL OR NOT P4_LOCAL_UPLOAD
+     OR NOT P4_DEVICE_KEY_FILE OR NOT EXISTS "${P4_DEVICE_KEY_FILE}")
+    message(FATAL_ERROR "W52 trim requires ext_nor, local key and non-diagnostic P4")
+  endif()
+  list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/p4_w52_trim.conf")
+endif()
+if(P4_R15_TRIM OR P4_W52_TRIM)
+  list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/p4_watch_sensors_off.conf")
 endif()
 
 # 沿 ZEPHYR_BASE 查找当前 SDK 的构建规则，Zephyr 在配置阶段提供 app 目标。
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bt_watch_no_psram)
+
+if(P4_W52_TRIM)
+  if(NOT CONFIG_P4_W52_TRIM OR CONFIG_P4_R15_TRIM OR P4_R15_TRIM
+     OR NOT CONFIG_EPD_SE0390NQZ02 OR NOT CONFIG_EPD_SE0368NQW52
+     OR NOT CONFIG_EPD_W52_READER OR CONFIG_EPD_SE0368NQW52_PREVIEW
+     OR CONFIG_EPD_PDF_SHELF_BOOT OR NOT CONFIG_EPD_SPI3 OR CONFIG_EPD_SPI3_DMA
+     OR NOT CONFIG_EPD_SPI3_HZ EQUAL 4000000 OR NOT CONFIG_EPD_SPI3_COLUMNS EQUAL 4
+     OR CONFIG_INPUT_DEV_ACTS_TP_KEY OR CONFIG_UI_MANAGER OR CONFIG_LVGL
+     OR CONFIG_SENSOR_MANAGER OR CONFIG_SENSOR_SERVICE OR CONFIG_SENSOR_HAL
+     OR CONFIG_SENSOR_ALGO OR CONFIG_SENSOR_TASK_POLL OR NOT CONFIG_SENSOR
+     OR NOT CONFIG_GPIO OR NOT CONFIG_I2C OR NOT CONFIG_SLEEP_FUNC_IN_SRAM
+     OR NOT CONFIG_BT_BAS OR NOT CONFIG_AUDIO OR NOT CONFIG_RTC_ACTS
+     OR NOT CONFIG_SYS_WAKELOCK OR NOT CONFIG_SHELL OR NOT CONFIG_FILE_SYSTEM)
+    message(FATAL_ERROR "Invalid W52 panel, sensor, peripheral or sleep configuration")
+  endif()
+elseif(CONFIG_P4_W52_TRIM)
+  message(FATAL_ERROR "Select the W52 overlay with P4_W52_TRIM=ON")
+endif()
 
 if(P4_R15_TRIM)
   if(NOT CONFIG_P4_R15_TRIM OR CONFIG_SENSOR_MANAGER OR CONFIG_SENSOR_SERVICE
@@ -63,6 +92,9 @@ if(P4_READER)
   zephyr_compile_definitions(P4_SHA_OFFLINE=1)
   target_compile_definitions(app PRIVATE P4_READER=1 SPI_LINK_BOOT_SYNC=1
     P4_FILE10_PUT=1 P4_FILE10_PACKED_REAL=1 P4_FILE10_DATA_HZ=8000000u)
+  if(P4_W52_TRIM)
+    target_compile_definitions(app PRIVATE P4_FILE10_PACKED_SHORT=1)
+  endif()
   if(P4_R14_DIAG)
     if(NOT CONFIG_RTC_ACTS OR NOT CONFIG_UI_MANAGER)
       message(FATAL_ERROR "R14 clock comparison requires the watch UI and RTC")

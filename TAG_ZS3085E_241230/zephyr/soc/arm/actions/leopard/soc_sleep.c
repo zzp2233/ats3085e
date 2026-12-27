@@ -182,9 +182,9 @@ static const uint32_t backup_regs_gpio[] = {
         GPION_CTL(13),
 #endif
 
-/* R15 retains the R14 pin states, including UART2 RX on GPIO54.
+/* R15 and W52 retain their original pin states, including UART2 RX on GPIO54.
  * Removing the watch service does not release these board connections. */
-#if !defined(CONFIG_SENSOR_MANAGER) && !defined(CONFIG_P4_R15_TRIM)
+#if !defined(CONFIG_SENSOR_MANAGER) && !defined(CONFIG_P4_R15_TRIM) && !defined(CONFIG_P4_W52_TRIM)
         /* 加速度传感器接口。 */
         GPION_CTL(54),    /* 传感器中断。 */
         GPION_CTL(55),    /* IICMT1 时钟。 */
@@ -654,6 +654,9 @@ void sys_s3_wksrc_init(void)
  * @note     按 wk_msg 表顺序选择，多个同时发生时只保存第一个；0 同时是 PMU 值。
  * @note     阶段 1 初始化唤醒来源 → 2 匹配已使能的中断 → 3 报告唤醒原因。
  */
+#ifdef CONFIG_P4_W52_TRIM
+__attribute__((noinline))
+#endif
 static enum S_WK_SRC_TYPE sys_sleep_check_wksrc(void)
 {
     int i;                                       /* i 用于按表顺序扫描唤醒源。 */
@@ -662,12 +665,23 @@ static enum S_WK_SRC_TYPE sys_sleep_check_wksrc(void)
     /* 阶段 1｜初始化唤醒来源。先将来源字段复位为 0；它与 PMU 枚举值相同。 */
     current_sleep->g_sleep_wksrc_src = 0;
 
+#ifdef CONFIG_P4_W52_TRIM
+    /* S1 skips redraw for BT and AOD RTC. Preserve PMU priority and the
+     * indexed SRAM callback table. Only inspect the saved NVIC snapshot. */
+    const bool gpio_pending = (g_sleep_wksrc_en & BIT(SLEEP_WK_SRC_GPIO)) &&
+        ((IRQ_ID_GPIO >= 32 ? wk_pd1 : wk_pd0) & BIT(IRQ_ID_GPIO % 32));
+#endif
     //printk("WK NVIC_ISPR0=0x%x\n", wk_pd0);
     //printk("WK NVIC_ISPR1=0x%x\n", wk_pd1);
 
     /* 阶段 2｜匹配已使能的中断。扫描全部已知源，找到第一个已启用且挂起的源后停止。 */
     for(i = 0; i < SLEEP_WKSRC_NUM; i++)
     {
+#ifdef CONFIG_P4_W52_TRIM
+        if(gpio_pending && (wk_msg[i].wksrc == SLEEP_WK_SRC_BT ||
+                            wk_msg[i].wksrc == SLEEP_WK_SRC_RTC))
+            continue;
+#endif
         /* 未允许的源即使挂起也不作为此次记录。 */
         if((1 << wk_msg[i].wksrc) & g_sleep_wksrc_en)
         {

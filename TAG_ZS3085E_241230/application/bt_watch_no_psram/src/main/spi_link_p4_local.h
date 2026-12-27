@@ -53,7 +53,96 @@ static int p4_local_init_progress(void *context, uint32_t uploaded, uint32_t con
 #if P4_R14_DIAG
 #include "p4_r14_shell.h"
 #else
-#if P4_FILE10_PACKED_SHORT
+#if defined(CONFIG_P4_W52_TRIM) && P4_READER
+#include "epd_se0390nqz02.h"
+BUILD_ASSERT(P4_FILE10_PUT && P4_FILE10_PACKED_REAL && P4_FILE10_PACKED_SHORT);
+BUILD_ASSERT(P4_FILE10_DATA_HZ == 8000000u && SFILE_HTTPS_HZ == 4000000u);
+BUILD_ASSERT(SFILE10_SLOTS == 10 && SWAP_BLOCK_SIZE == 512 && SFILE_DATA_BYTES == 480 && SFILE_GROUP == 100);
+BUILD_ASSERT(P4_RESPONSE_MAX >= SFILE10_SLOTS * SWAP_BLOCK_SIZE);
+
+void p4_w52_report(void)
+{
+    /* Probe bindings only. READY/BOOT belongs to the first user transaction. */
+    int spi2 = device_get_binding(CONFIG_SPI_2_NAME) ? 0 : -ENODEV;
+    int spi3 = device_get_binding(CONFIG_SPI_3_NAME) ? 0 : -ENODEV;
+    printk("P4_V2_0 V2.0.7 W52 trim=%u DATA=%u PAIR=%u first-ready=%u P4=%u "
+           "spi2_rc=%d spi3_rc=%d boot_sync=%u (on demand) job=%u\n",
+           IS_ENABLED(CONFIG_P4_W52_TRIM), P4_FILE10_DATA_HZ, SFILE_HTTPS_HZ,
+           P4_READER && !IS_ENABLED(P4_R14_DIAG), !spi2 && IS_ENABLED(P4_LOCAL_DEVICE_KEY),
+           spi2, spi3, IS_ENABLED(SPI_LINK_BOOT_SYNC), (unsigned int)sizeof(struct p4_local_job));
+}
+
+int p4_w52_verify_local(struct p4_work *work, const struct p4_record *record);
+
+/* Read-only fixture, no manifest, URL, device query, server or alternate rate. */
+static int shell_p4local(const struct shell *sh, size_t argc, char *argv[])
+{
+    if(argc != 1)
+        return -EINVAL;
+    if(k_mutex_lock(&p4_local_lock, K_NO_WAIT))
+        return -EBUSY;
+    int ret = epd_transfer_begin();
+    if(ret)
+        goto unlock;
+    struct p4_local_job *job = k_heap_alloc(&sys_mem_pool, sizeof(*job), K_NO_WAIT);
+    if(!job)
+    {
+        ret = -ENOMEM;
+        goto done;
+    }
+    p4_spi_bind(&job->spi, sh);
+    struct p4_record *record = &job->spi.record;
+    struct p4_spi_context *c = &job->spi.context;
+    struct sfile_sender *x = &c->sender;
+    record->size = job->source.size = 3393986u;
+    record->sha256 = "60312131e2e89128a77e03aa2b19e2a3f6f4144fe48be57a3320304595de2631";
+    record->source = &job->source;
+    record->read = p4_local_read;
+    fs_file_t_init(&job->source.file);
+    ret = fs_open(&job->source.file, "/NOR:/p4large35.m4a", FS_O_READ);
+    if(!ret)
+    {
+        ret = fs_seek(&job->source.file, 0, FS_SEEK_END);
+        if(!ret && fs_tell(&job->source.file) != (off_t)record->size)
+            ret = -EBADMSG;
+        job->source.position = UINT32_MAX; /* first read must seek back */
+        if(!ret)
+            ret = p4_w52_verify_local(&job->spi.work, record);
+        if(!ret)
+        {
+            c->source.record = record;
+            x->delivery_command = P4_FILE10_START_SHORT;
+            x->size = record->size;
+            x->source = &c->source;
+            x->read_block = p4_spi_read;
+            x->bad_block = UINT32_MAX;
+            x->put_file10 = true;
+            x->file10_hz = P4_FILE10_DATA_HZ;
+            x->file10_frames = (uint8_t (*)[SWAP_BLOCK_SIZE])job->spi.work.response;
+            ret = sfile_run_context(sh, x, NULL, true, SFILE_HTTPS_HZ);
+            if(!ret && (x->invalid_replies || x->resent || x->first_ready_skips ||
+                        (x->crc ^ UINT32_MAX) != 0x6abe20cdu ||
+                        x->groups != 1u + (x->size - 1u) / (SFILE_GROUP * SFILE_DATA_BYTES) ||
+                        x->file10_credits != x->size / (SFILE10_SLOTS * SFILE_DATA_BYTES)))
+                ret = -EBADMSG;
+        }
+        int closed = fs_close(&job->source.file);
+        if(!ret)
+            ret = closed;
+    }
+    shell_print(sh, "W52 LOCAL tid=%u bytes=%u groups=%u credits=%u resent=%u crc32=%08x",
+                x->tid, record->size, x->groups, x->file10_credits, x->resent, x->crc ^ UINT32_MAX);
+    p4_spi_stack(c, "local");
+    p4_clear_memory(job, sizeof(*job));
+    k_heap_free(&sys_mem_pool, job);
+done:
+    epd_transfer_end();
+unlock:
+    k_mutex_unlock(&p4_local_lock);
+    shell_print(sh, "W52 LOCAL ret=%d %s", ret, ret ? "FAIL" : "PASS");
+    return ret;
+}
+#elif P4_FILE10_PACKED_SHORT
 /**
  * @brief         执行 app p4packed，使用 NOR 文件前缀验证 4 MHz 或 12.8 MHz 的短样本。
  * @param   sh    [输入] Shell 实例。
@@ -205,7 +294,11 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
 #else
     if(argc != 3u && !group200 && !file10_test_arg && !rate_arg)
     {
+#if P4_READER
+        shell_error(sh, "Usage: app p4uploadfile <m4a path> <manifest path>");
+#else
         shell_error(sh, "Usage: app p4uploadfile <m4a path> <manifest path> [--group200]");
+#endif
         return -EINVAL;
     }
 #endif
@@ -227,6 +320,16 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
 
     /* 阶段 2｜绑定上传任务和协商选项。清单校验完成后才打开录音文件。 */
     p4_spi_bind(&job->spi, sh);
+#if defined(CONFIG_P4_W52_TRIM) && P4_READER
+    int busy = epd_transfer_begin();
+    if(busy)
+    {
+        k_heap_free(&sys_mem_pool, job);
+        k_mutex_unlock(&p4_local_lock);
+        shell_error(sh, "P4 FILE reader busy ret=%d", busy);
+        return busy;
+    }
+#endif
     job->spi.context.group200 = group200;
 #if P4_FILE10_PUT
     job->spi.context.file10_test = file10_test;
@@ -318,12 +421,19 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
     int closed = fs_close(&job->source.file);
     if(closed)
     {
+#ifdef CONFIG_P4_W52_TRIM
+        if(!ret)
+            ret = closed;
+#endif
         shell_error(sh, "P4 FILE source close ret=%d", closed);
     }
     shell_print(sh, "P4 FILE result id=%s bytes=%u ret=%d %s", record->local_id,
                 record->size, ret, ret ? "FAIL" : "PASS");
 
 release:
+#if defined(CONFIG_P4_W52_TRIM) && P4_READER
+    epd_transfer_end();
+#endif
 
     /* 阶段 4｜释放前擦除借用的请求规格和任务缓冲。释放任务后才解锁，避免下一轮碰到未清理的数据。 */
     p4_clear_memory(p4_local_spec, sizeof(p4_local_spec));
