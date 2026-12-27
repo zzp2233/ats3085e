@@ -22,7 +22,7 @@ ACTION_USB_QUERY = (
     "ForEach-Object { "
     "$paths = (Get-PnpDeviceProperty -InstanceId $_.InstanceId "
     "-KeyName DEVPKEY_Device_LocationPaths -ErrorAction SilentlyContinue).Data; "
-    "if ($paths -contains $env:ATS3085E_BENCH_USB_LOCATION) { $_.InstanceId } "
+    "if (!$env:ATS3085E_BENCH_USB_LOCATION -or $paths -contains $env:ATS3085E_BENCH_USB_LOCATION) { $_.InstanceId } "
     "}"
 )
 SHELL_HELP = re.compile(rb'\breboot\s+\[adfu\]')
@@ -99,7 +99,7 @@ def actions_usb_devices(location):
     result = subprocess.run(
         [shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-NonInteractive',
          '-Command', ACTION_USB_QUERY],
-        env={**os.environ, 'ATS3085E_BENCH_USB_LOCATION': location},
+        env={**os.environ, 'ATS3085E_BENCH_USB_LOCATION': location or ''},
         check=True, capture_output=True, text=True, timeout=12,
     )
     return set(result.stdout.upper().splitlines())
@@ -164,7 +164,7 @@ def enter_adfu(args, port, log):
         raise RuntimeError('An Actions ADFU USB device is already present at the specified port')
     mounted = [device for device in before if device.startswith(MASS_STORAGE_USB_PREFIX)]
     if mounted:
-        if len(mounted) != 1 or not args.eject_udisk:
+        if not args.usb_location or len(mounted) != 1 or not args.eject_udisk:
             raise RuntimeError('Actions USB mass storage is present at the specified port. Safely eject it first.')
         eject_mass_storage(mounted[0])
         before = actions_usb_devices(args.usb_location)
