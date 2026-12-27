@@ -262,6 +262,9 @@ void epd_get_status(struct epd_status *out)
  */
 static int enqueue(enum epd_request request, const char *path)
 {
+#ifdef CONFIG_P4_TLS_BENCH
+    return -ENODEV; /* retain reader RAM but never admit panel work */
+#endif
     int err = 0;                                                               /* err 默认表示已接纳，以下拒绝条件将它替换成各自的错误码。 */
 
     /* 阶段 1｜校验请求与面板状态。检查枚举和单槽占用，再按电源状态决定是否允许操作。
@@ -1554,6 +1557,9 @@ static void worker(void *p1, void *p2, void *p3)
  */
 int epd_reader_shutdown(void)
 {
+#ifdef CONFIG_P4_TLS_BENCH
+    return 0; /* no open book or panel */
+#endif
     /* 阶段 1｜建立关机屏障。共享状态锁防止新排队破坏待保存进度，失败时由电源层记录错误。 */
     const uint32_t budget_ms = 15000;                                                /* 总等待预算为 15,000 ms，限制关机或重启阻塞时间。 */
     const uint32_t start = k_uptime_get_32();                                        /* start 是本次关机协调的 uptime 低 32 位。 */

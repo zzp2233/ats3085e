@@ -393,6 +393,18 @@ int mbedtls_gcm_update( mbedtls_gcm_context *ctx,
             if( ++ctx->y[i - 1] != 0 )
                 break;
 
+#if defined(CONFIG_P4_TLS_BENCH)
+        /* L24 only. Keep mbed TLS authentication and counter advancement.
+         * A batch precomputes CTR blocks only within this update call. */
+        extern int p208_ctr(void *, const unsigned char *, unsigned char *, size_t, size_t);
+        extern int p208_backend(void);
+        if( p208_backend() != 0 )
+        {
+            ret = p208_ctr(ctx->cipher_ctx.cipher_ctx, ctx->y, ectr, length, p - input);
+            if( ret != 0 ) return( ret );
+        }
+        else
+#endif
         if( ( ret = mbedtls_cipher_update( &ctx->cipher_ctx, ctx->y, 16, ectr,
                                    &olen ) ) != 0 )
         {

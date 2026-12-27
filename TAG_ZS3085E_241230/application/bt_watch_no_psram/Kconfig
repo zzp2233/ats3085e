@@ -23,6 +23,10 @@ source "Kconfig.zephyr"
 
 menu "App Configuration"
 
+config P4_TLS_BENCH
+    bool "Isolated headless AES/TLS bench"
+    default n
+
 config P4_W52_TRIM
     bool "W52 reader without watch sensor services"
     depends on BOARD_ATS3085E_DEV_WATCH_EXT_NOR && EPD_W52_READER && !P4_R15_TRIM

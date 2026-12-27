@@ -40,6 +40,23 @@ static const uint8_t debug_public_key[64] = {
 #if ECC_USE_TRNG
 static struct tc_hmac_prng_struct prng;
 
+#ifdef CONFIG_P4_TLS_BENCH
+static int trng_process(uint8_t *seed)
+{
+	uint32_t trng_low, trng_high;
+
+    if (se_trng_init()) return -EIO;
+    if (se_trng_process(&trng_low, &trng_high)) {
+        se_trng_deinit();
+        return -EIO;
+    }
+	sys_put_le32(trng_low, seed);
+	sys_put_le32(trng_high, &seed[4]);
+
+	se_trng_deinit();
+    return 0;
+}
+#else
 static void trng_process(uint8_t *seed)
 {
 	uint32_t trng_low, trng_high;
@@ -52,6 +69,7 @@ static void trng_process(uint8_t *seed)
 
 	se_trng_deinit();
 }
+#endif
 
 /* 1 for success, 0 for failure */
 static int prng_reseed(struct tc_hmac_prng_struct *h)
@@ -62,7 +80,11 @@ static int prng_reseed(struct tc_hmac_prng_struct *h)
 	int ret;
 
 	for (i = 0; i < (sizeof(seed) / 8); i++) {
+#ifdef CONFIG_P4_TLS_BENCH
+        if (trng_process(&seed[i * 8])) return TC_CRYPTO_FAIL;
+#else
 		trng_process(&seed[i * 8]);
+#endif
 	}
 
 	extra = k_uptime_get();
@@ -81,7 +103,11 @@ static int prng_init(void)
 	int ret;
 	uint8_t rand[8];
 
+#ifdef CONFIG_P4_TLS_BENCH
+    if (trng_process(rand)) return TC_CRYPTO_FAIL;
+#else
 	trng_process(rand);
+#endif
 
 	ret = tc_hmac_prng_init(&prng, rand, sizeof(rand));
 

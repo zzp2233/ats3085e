@@ -15,7 +15,9 @@ target_sources(app PRIVATE system_tts_policy.c)
 target_sources(app PRIVATE system_event_map.c)
 target_sources(app PRIVATE system_fcc_entry.c)
 # Shell 命令表归入 system_app_shell.c.obj；其中的 CONFIG_SHELL、板级 CONFIG_SPI_2 和 CONFIG_FILE_SYSTEM 再决定是否登记 spi2ram。
-target_sources(app PRIVATE system_app_shell.c)
+if(NOT CONFIG_P4_TLS_BENCH)
+  target_sources(app PRIVATE system_app_shell.c)
+endif()
 
 # 仅 EPD 诊断构建引入驱动与 Shell。
 if(CONFIG_EPD_SE0390NQZ02)
@@ -39,7 +41,12 @@ if(CONFIG_EPD_SE0390NQZ02)
   target_include_directories(app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
   # 在 EPD 目标内加入书架、页面绘制、长文排版和 UTF-8 解码器。
-  target_sources(app PRIVATE epd_se0390nqz02.c epd_se0390nqz02_shell.c epd_shelf.c epd_reader_ui.c epd_txt_page.c epd_reflow.c reader_utf8/reader_utf8.cpp)
+  if(CONFIG_P4_TLS_BENCH)
+    set(epd_shell)
+  else()
+    set(epd_shell epd_se0390nqz02_shell.c)
+  endif()
+  target_sources(app PRIVATE epd_se0390nqz02.c ${epd_shell} epd_shelf.c epd_reader_ui.c epd_txt_page.c epd_reflow.c reader_utf8/reader_utf8.cpp)
 
   target_sources(app PRIVATE
     epd_epub.cpp

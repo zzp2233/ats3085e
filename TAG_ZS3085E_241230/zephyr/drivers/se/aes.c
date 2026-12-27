@@ -120,7 +120,7 @@ LOG_MODULE_REGISTER(aes, CONFIG_LOG_DEFAULT_LEVEL);
 #define OUT_DMA_TRANS_OK            0x02
 #define ALL_DMA_TRANS_OK            (IN_DMA_TRANS_OK | OUT_DMA_TRANS_OK)
 
-#ifdef CONFIG_AES_DMA
+#if defined(CONFIG_AES_DMA) && !defined(CONFIG_P4_TLS_BENCH)
 struct aes_dev_s
 {
 	const struct device *dma;      /* AES DMA */
@@ -239,7 +239,7 @@ static int aes_encrypt_by_cpu(void *out,
 }
 #endif
 
-#ifdef CONFIG_AES_DMA
+#if defined(CONFIG_AES_DMA) && !defined(CONFIG_P4_TLS_BENCH)
 
 /****************************************************************************
  * Name: aes_in_dmacallback
@@ -539,6 +539,9 @@ static void aes_deinit(void)
  *
  ****************************************************************************/
 
+#ifdef CONFIG_P4_TLS_BENCH
+#include "p208_dma.inc"
+#else
 int aes_cypher(void *out, const void *in, size_t size,
                const void *iv, const void *key, size_t keysize,
                int mode, int encrypt)
@@ -597,3 +600,5 @@ int aes_cypher(void *out, const void *in, size_t size,
 
 	return ret;
 }
+
+#endif /* CONFIG_P4_TLS_BENCH */

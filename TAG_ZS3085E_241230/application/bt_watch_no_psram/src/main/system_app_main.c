@@ -579,7 +579,9 @@ int main(void)
     /* No HX3605 rail assertion or TP on W52. Without a private callback
      * the SoC resumes the system and the GPIO driver owns all pending bits. */
     sys_s3_wksrc_set(SLEEP_WK_SRC_GPIO);
-#if P4_READER
+#if defined(CONFIG_P4_TLS_BENCH)
+    printk("P4V208 BOOT v=2.0.8 board=ats3085e_dev_watch_ext_nor headless=1 L24\n");
+#elif P4_READER
     p4_w52_report();
 #else
     printk("W52 trim only (comparison)\n");
@@ -691,6 +693,10 @@ int main(void)
 
     /* 阶段 5｜发布系统就绪。system_ready 后再启动所选 OTA、trace 和射频诊断。工具与调试共享 UART0 时会关闭该口 trace DMA。 */
     system_ready();
+#ifdef CONFIG_P4_TLS_BENCH
+    extern void p208_ready(void);
+    p208_ready();
+#endif
 #if defined(CONFIG_EPD_SE0390NQZ02) && (!defined(CONFIG_EPD_SPI3) || defined(CONFIG_EPD_PDF_SHELF_BOOT)) && !defined(CONFIG_EPD_SE0368NQW52_PREVIEW) && !defined(CONFIG_EPD_SE0368NQW52)
     /* USB 读卡器的阻塞流程已经返回，本地文件系统重新访问 NOR 后再显示书架。 */
     epd_ui_submit(EPD_UI_SHELF);    /* 将首个书架绘制请求交给 EPD worker，启动流程继续处理后续模块。 */

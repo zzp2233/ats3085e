@@ -140,6 +140,9 @@ SYS_INIT(malloc_prepare, APPLICATION, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
 
 /* Current offset from HEAP_BASE of unused memory */
 LIBC_BSS static size_t heap_sz;
+#ifdef CONFIG_P4_TLS_BENCH
+size_t p208_newlib_break(void) { return heap_sz; }
+#endif
 
 static int _stdout_hook_default(int c)
 {

@@ -865,6 +865,12 @@ int mbedtls_internal_aes_encrypt( mbedtls_aes_context *ctx,
                                   const unsigned char input[16],
                                   unsigned char output[16] )
 {
+#if defined(CONFIG_P4_TLS_BENCH)
+    extern int p208_backend(void);
+    extern int p208_ctr(void *, const unsigned char *, unsigned char *, size_t, size_t);
+    if( p208_backend() )
+        return p208_ctr(ctx, input, output, 16, 0);
+#endif
     int i;
     uint32_t *RK = ctx->rk;
     struct

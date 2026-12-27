@@ -6,6 +6,7 @@
 
 cmake_minimum_required(VERSION 3.13.1)
 
+option(P4_TLS_BENCH "L24 standalone in-memory TLS diagnostic" OFF)
 option(P4_LOCAL_UPLOAD "Enable P4 upload from a local recording and manifest" OFF)
 option(P4_READER "P4 FILE10 reader with clock refresh disabled" OFF)
 option(P4_R14_DIAG "Enable R14 comparison commands and scheduler tracing" OFF)
@@ -24,6 +25,15 @@ if(NOT p4_local_board)
 endif()
 if(NOT p4_local_board)
   set(p4_local_board "$ENV{BOARD}")
+endif()
+if(P4_TLS_BENCH)
+  if(NOT p4_local_board STREQUAL "ats3085e_dev_watch_ext_nor" OR P4_LOCAL_UPLOAD
+     OR P4_W52_TRIM OR P4_R15_TRIM OR P4_R14_DIAG OR P4_READER OR P4_DEVICE_KEY_FILE
+     OR P4_LOCAL_FAULT_TEST OR P4_BUNDLE_DIR OR EPD_UTF8_TRIAL OR OVERLAY_CONFIG
+     OR EXISTS "${CMAKE_BINARY_DIR}/src/main/p4_local_key.h")
+    message(FATAL_ERROR "L24 requires isolated, keyless ext_nor configuration")
+  endif()
+  set(OVERLAY_CONFIG "p4_local_ext_nor.conf;epd_se0390nqz02.conf;epd_se0368nqw52.conf;epd_v193_w52.conf;p4_w52_trim.conf;p4_watch_sensors_off.conf;p4_tls_bench.conf")
 endif()
 if(P4_LOCAL_UPLOAD AND p4_local_board MATCHES "^ats3085e_dev_watch_ext_nor(_i8)?$")
   list(INSERT OVERLAY_CONFIG 0 "${CMAKE_CURRENT_LIST_DIR}/p4_local_ext_nor.conf")
@@ -49,7 +59,19 @@ endif()
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bt_watch_no_psram)
 
-if(P4_W52_TRIM)
+if(P4_TLS_BENCH)
+  if(NOT CONFIG_P4_TLS_BENCH OR NOT CONFIG_SE OR NOT CONFIG_DMA OR CONFIG_AES_ACTS
+     OR CONFIG_FS_FATFS_MOUNT_MKFS OR CONFIG_FS_FATFS_MKFS OR CONFIG_PSRAM_SIZE
+     OR NOT CONFIG_EPD_W52_READER OR NOT CONFIG_EPD_SE0368NQW52 OR CONFIG_EPD_PDF_SHELF_BOOT
+     OR CONFIG_INPUT_DEV_ACTS_TP_KEY OR NOT CONFIG_P4_W52_TRIM OR CONFIG_SENSOR_MANAGER
+     OR CONFIG_SENSOR_SERVICE OR CONFIG_SENSOR_HAL OR CONFIG_SENSOR_ALGO OR CONFIG_UI_MANAGER
+     OR NOT CONFIG_BT_BAS OR NOT CONFIG_AUDIO OR NOT CONFIG_SYS_WAKELOCK OR NOT CONFIG_USB_MASS_STORAGE)
+    message(FATAL_ERROR "Invalid L24 product load")
+  endif()
+  include("${CMAKE_CURRENT_LIST_DIR}/../../../tools/p4_v208/bench.cmake")
+elseif(CONFIG_P4_TLS_BENCH)
+  message(FATAL_ERROR "Use P4_TLS_BENCH for the L24 overlay")
+elseif(P4_W52_TRIM)
   if(NOT CONFIG_P4_W52_TRIM OR CONFIG_P4_R15_TRIM OR P4_R15_TRIM
      OR NOT CONFIG_EPD_SE0390NQZ02 OR NOT CONFIG_EPD_SE0368NQW52
      OR NOT CONFIG_EPD_W52_READER OR CONFIG_EPD_SE0368NQW52_PREVIEW
