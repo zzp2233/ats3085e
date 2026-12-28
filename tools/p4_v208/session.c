@@ -7,7 +7,11 @@
 #include <sys/byteorder.h>
 #include <sys/crc.h>
 #include <string.h>
+#if P4_SPI_BENCH
+#define TEST_UTC 1798761600u
+#else
 #include "test_identity.h"
+#endif
 
 time_t p208_time(time_t *out)
 {
@@ -25,8 +29,14 @@ static struct endpoint side[2];
 static mbedtls_pk_context signing;
 static mbedtls_ssl_cache_context cache;
 static mbedtls_ssl_session saved;
+#if P4_SPI_BENCH
+#include "identity.inc"
+static const int suites[]={MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,0};
+static const mbedtls_ecp_group_id curves[]={MBEDTLS_ECP_DP_CURVE25519,MBEDTLS_ECP_DP_SECP256R1,MBEDTLS_ECP_DP_NONE};
+#else
 static const int suites[]={MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,0};
 static const mbedtls_ecp_group_id curves[]={MBEDTLS_ECP_DP_CURVE25519,MBEDTLS_ECP_DP_NONE};
+#endif
 
 /* During handshake and functional exchange each direction has a short FIFO.
  * In output-only runs the same storage becomes two owned ciphertext slots. */
@@ -43,6 +53,7 @@ static atomic_t depth;
 static unsigned consumed, clock_start;
 static volatile bool quarantine;
 
+#if !P4_TCP_BENCH && !P4_SPI_BENCH
 static void consumer(void *p,void *q,void *r)
 {
     for (;;) {
@@ -73,6 +84,7 @@ static void consumer(void *p,void *q,void *r)
     }
 }
 K_THREAD_DEFINE(p208_drain,2048,consumer,NULL,NULL,NULL,11,0,0);
+#endif
 
 static int produce(const unsigned char *buf, unsigned n)
 {
@@ -97,6 +109,17 @@ static int produce(const unsigned char *buf, unsigned n)
         k_sem_give(&filled);
     } else {
         /* Body-only client output, never sent to UART or the test server. */
+#if P4_PIPE_BENCH
+        extern int p211_record(const uint8_t *,unsigned);
+        CHECK(p211_record(buf,n));
+#elif P4_SPI_BENCH
+        extern int p210_record(const uint8_t *,unsigned);
+        CHECK(p210_record(buf,n));
+#elif P4_TCP_BENCH
+        extern int p209_record(const uint8_t *,unsigned);
+        int rc=p209_record(buf,n);
+        if(rc) return rc;
+#endif
         perf.consumed+=n;
     }
     perf.records++;
@@ -158,12 +181,16 @@ static int setup(int id,int action)
     mbedtls_ssl_conf_ciphersuites(&e->config,suites);
     mbedtls_ssl_conf_curves(&e->config,curves);
     if (id) {
+#if !P4_SPI_BENCH
         CHECK(mbedtls_x509_crt_parse_der(&e->cert,leaf_der,sizeof leaf_der));
         CHECK(mbedtls_pk_parse_key(&signing,ident_der,sizeof ident_der,NULL,0));
+#endif
         CHECK(mbedtls_ssl_conf_own_cert(&e->config,&e->cert,&signing));
         mbedtls_ssl_conf_session_cache(&e->config,&cache,cache_get,mbedtls_ssl_cache_set);
     } else {
+#if !P4_SPI_BENCH
         CHECK(mbedtls_x509_crt_parse_der(&e->cert,ca_der,sizeof ca_der));
+#endif
         mbedtls_ssl_conf_authmode(&e->config,MBEDTLS_SSL_VERIFY_REQUIRED);
         mbedtls_ssl_conf_ca_chain(&e->config,&e->cert,NULL);
     }
@@ -295,7 +322,12 @@ static int functional(int action)
 
 static int body(int action)
 {
+#if P4_SPI_BENCH
+    if (action!=STREAM) return -EINVAL;
+    const bool nor=false;
+#else
     bool nor=action>=SERIAL;
+#endif
     bool pipe=action==PIPE || action==LIMIT;
     if (nor) CHECK(p208_nor(OPEN,NULL,0));
     uint64_t peer_start=perf.peer;
@@ -371,6 +403,9 @@ static int body(int action)
 
 static int run(int action)
 {
+#if P4_SPI_BENCH
+    CHECK(identity210());
+#endif
     CHECK(setup(0,action));
     CHECK(setup(1,action));
     int rc=handshake(0);
@@ -381,6 +416,18 @@ static int run(int action)
         return 0;
     }
     CHECK(rc);
+#if P4_PIPE_BENCH
+    extern void p211_begin_stream(void);
+    if (action==STREAM) p211_begin_stream();
+#elif P4_SPI_BENCH
+    extern void p210_begin_stream(void);
+    if (action==STREAM) p210_begin_stream();
+#elif P4_TCP_BENCH
+    if (action==STREAM) {
+        extern int p209_begin_stream(void);
+        CHECK(p209_begin_stream());
+    }
+#endif
     if (action==REOPEN) return close_pair();
     if (action<=TAG_FAIL) return functional(action);
     return body(action);

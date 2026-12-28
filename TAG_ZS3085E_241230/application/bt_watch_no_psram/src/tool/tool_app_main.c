@@ -272,7 +272,9 @@ static int uart_data_init(const struct device *dev)
 {
 	memset(&g_tool_data, 0, sizeof(g_tool_data));
 
-	sysrq_register_user_handler(sysrq_tool_handler);
+	if (IS_ENABLED(CONFIG_MAGIC_SYSRQ)) {
+		sysrq_register_user_handler(sysrq_tool_handler);
+	}
 	
 	g_tool_data.init_printk_hw = true;
 	

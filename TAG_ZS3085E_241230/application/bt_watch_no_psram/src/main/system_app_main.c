@@ -579,7 +579,16 @@ int main(void)
     /* No HX3605 rail assertion or TP on W52. Without a private callback
      * the SoC resumes the system and the GPIO driver owns all pending bits. */
     sys_s3_wksrc_set(SLEEP_WK_SRC_GPIO);
-#if defined(CONFIG_P4_TLS_BENCH)
+#if P4_PIPE_BENCH
+    extern void p211_boot(void);
+    p211_boot();
+#elif P4_SPI_BENCH
+    extern void p210_boot(void);
+    p210_boot();
+#elif P4_TCP_BENCH
+    extern void p209_boot(void);
+    p209_boot();
+#elif defined(CONFIG_P4_TLS_BENCH)
     printk("P4V208 BOOT v=2.0.8 board=ats3085e_dev_watch_ext_nor headless=1 L24\n");
 #elif P4_READER
     p4_w52_report();

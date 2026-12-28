@@ -40,7 +40,7 @@ static const uint8_t debug_public_key[64] = {
 #if ECC_USE_TRNG
 static struct tc_hmac_prng_struct prng;
 
-#ifdef CONFIG_P4_TLS_BENCH
+#if defined(CONFIG_P4_TLS_BENCH) || defined(P4_ATS_TLS)
 static int trng_process(uint8_t *seed)
 {
 	uint32_t trng_low, trng_high;
@@ -80,7 +80,7 @@ static int prng_reseed(struct tc_hmac_prng_struct *h)
 	int ret;
 
 	for (i = 0; i < (sizeof(seed) / 8); i++) {
-#ifdef CONFIG_P4_TLS_BENCH
+#if defined(CONFIG_P4_TLS_BENCH) || defined(P4_ATS_TLS)
         if (trng_process(&seed[i * 8])) return TC_CRYPTO_FAIL;
 #else
 		trng_process(&seed[i * 8]);
@@ -103,7 +103,7 @@ static int prng_init(void)
 	int ret;
 	uint8_t rand[8];
 
-#ifdef CONFIG_P4_TLS_BENCH
+#if defined(CONFIG_P4_TLS_BENCH) || defined(P4_ATS_TLS)
     if (trng_process(rand)) return TC_CRYPTO_FAIL;
 #else
 	trng_process(rand);

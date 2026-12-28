@@ -44,6 +44,12 @@ int p208_ctr(void *opaque, const unsigned char *counter, unsigned char *stream,
     if (hw.error || hw.unsafe || !ctx || !ctx->rk || (ctx->nr!=10 && ctx->nr!=14))
         return MBEDTLS_ERR_AES_HW_ACCEL_FAILED;
     uint32_t t=TICK();
+#if P4_PIPE_BENCH
+    extern int p211_join(void), p211_launch(void);
+    extern void p211_sample(void);
+    if (!pos && p211_join()) return MBEDTLS_ERR_AES_HW_ACCEL_FAILED;
+    if (pos && !(pos & 127u)) p211_sample();
+#endif
     if (!pos) {
         unsigned size=backend==HW16 ? 16 : MIN(1024u,(remaining+15u)&~15u);
         /* Match the library's inc32. TLS supplies a new counter per record. */
@@ -63,6 +69,10 @@ int p208_ctr(void *opaque, const unsigned char *counter, unsigned char *stream,
         hw.error=aes_cypher(output,input,size,NULL,ctx->rk,4*(ctx->nr-6),AES_MODE_ECB,CYPHER_ENCRYPT);
         hw.cycles+=(uint32_t)(TICK()-t);
         if (hw.error) return MBEDTLS_ERR_AES_HW_ACCEL_FAILED;
+#if P4_PIPE_BENCH
+        /* Only GCM's CPU work may overlap a finite TX. Never the next SE grant. */
+        if (size>16 && p211_launch()) return MBEDTLS_ERR_AES_HW_ACCEL_FAILED;
+#endif
         t=TICK();
     }
     memcpy(stream,output+pos,16);

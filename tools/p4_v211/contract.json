@@ -1,0 +1,209 @@
+{
+  "pair": "ee98dc66",
+  "U": "9e589fe60acb",
+  "contract": "9e589fe60acbf6254d6eeecead72989c3a5bf153a6a2d2645d52823c90a0f3ed",
+  "proto": 211,
+  "plan": 1,
+  "cases": [
+    {
+      "id": 1,
+      "name": "edge0",
+      "tls": 0,
+      "up": 0,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 2,
+      "name": "edge1",
+      "tls": 0,
+      "up": 1,
+      "down": 1,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 3,
+      "name": "edge481",
+      "tls": 0,
+      "up": 481,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 4,
+      "name": "edge9119",
+      "tls": 0,
+      "up": 9119,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 5,
+      "name": "edge9120",
+      "tls": 0,
+      "up": 9120,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 6,
+      "name": "edge9121",
+      "tls": 0,
+      "up": 9121,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 7,
+      "name": "stale",
+      "tls": 0,
+      "up": 9121,
+      "down": 361,
+      "mode": 19,
+      "fault": "STALE",
+      "seconds": 30
+    },
+    {
+      "id": 8,
+      "name": "order",
+      "tls": 0,
+      "up": 9121,
+      "down": 361,
+      "mode": 19,
+      "fault": "ORDER",
+      "seconds": 30
+    },
+    {
+      "id": 9,
+      "name": "crc",
+      "tls": 0,
+      "up": 9121,
+      "down": 361,
+      "mode": 19,
+      "fault": "CRC",
+      "seconds": 30
+    },
+    {
+      "id": 10,
+      "name": "drop",
+      "tls": 0,
+      "up": 14403,
+      "down": 0,
+      "mode": 20,
+      "fault": "DROP",
+      "seconds": 30
+    },
+    {
+      "id": 11,
+      "name": "conflict",
+      "tls": 0,
+      "up": 14403,
+      "down": 0,
+      "mode": 20,
+      "fault": "CONFLICT",
+      "seconds": 30
+    },
+    {
+      "id": 12,
+      "name": "limit",
+      "tls": 0,
+      "up": 14403,
+      "down": 0,
+      "mode": 20,
+      "fault": "LIMIT",
+      "seconds": 30
+    },
+    {
+      "id": 13,
+      "name": "expire",
+      "tls": 0,
+      "up": 14403,
+      "down": 0,
+      "mode": 20,
+      "fault": "EXPIRE",
+      "seconds": 30
+    },
+    {
+      "id": 14,
+      "name": "recover",
+      "tls": 0,
+      "up": 4801,
+      "down": 481,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 15,
+      "name": "tls1",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 16,
+      "name": "raw1",
+      "tls": 0,
+      "up": 3393986,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 17,
+      "name": "serial",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 18,
+      "name": "raw2",
+      "tls": 0,
+      "up": 3393986,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 19,
+      "name": "tls2",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 20,
+      "name": "last",
+      "tls": 0,
+      "up": 9601,
+      "down": 877,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    }
+  ]
+}

@@ -27,6 +27,39 @@ struct r11_frame *r11_active;
         uint32_t blocks, rx_starts;
         bool active, failed;    /* active 表示持锁，failed 表示须关闭会话再继续。 */
     } spi2_circ;
+#if P4_TCP_BENCH || P4_SPI_BENCH
+int p209_spi_mask(void)
+{
+    return spi2_circ.active && spi2_circ.rxch>=0 && spi2_circ.txch>=0 ?
+        BIT(spi2_circ.rxch)|BIT(spi2_circ.txch) : 0;
+}
+
+/* L25 serializes AES and finite SPI TX in the same worker. Keep RX alive
+ * at the PAIR boundary. Never free a channel with an outstanding request. */
+int p209_tx_park(bool park)
+{
+    if (!spi2_circ.active || spi2_circ.failed || spi2_dma_faulted) return -EIO;
+    struct acts_spi_controller *spi = DEV_CFG(spi2_circ.dev)->spi;
+    if (!(spi->ctrl & SPI_CTL_SS) || (spi->ctrl & (SPI_CTL_TX_DRQ_EN | SPI_CTL_WR_MODE_MASK)) ||
+        (spi->status & (SPI_STATUS_BUSY | SPI_STATUS_ERR_MASK)) ||
+        !(spi->status & SPI_STATUS_TX_EMPTY)) return -EBUSY;
+    if (park) {
+        int tx = spi2_circ.txch;
+        if (tx < 0) return -EINVAL;
+        if (spi2_dma_stop_channel(spi2_circ.dma, tx)) {
+            spi2_dma_faulted = true;
+            return -EIO;
+        }
+        dma_free(spi2_circ.dma, tx);
+        spi2_circ.txch = -1;
+    } else {
+        if (spi2_circ.txch >= 0) return -EINVAL;
+        spi2_circ.txch = dma_request(spi2_circ.dma, 0xffu);
+        if (spi2_circ.txch < 0) return -ENOSPC;
+    }
+    return BIT(spi2_circ.rxch);
+}
+#endif
 
 /**
  * @brief      读取物理 PDMA 通道的剩余字节计数。
@@ -350,7 +383,23 @@ fail:
  * @note        调用者按当前单块或配对规则取得 READY。函数同步等待有限 TX、持续重载的 RX 和 SPI 线路均达到本槽的结束条件，将 512 字节复制到 rx 后才返回成功。硬件故障后须 close。
  * @note        由 sfile_exchange 或 shell_spi2circ 调用；成功后上层解析当前帧，硬件错误时调用者转 close。
  */
+#if P4_PIPE_BENCH
+/* One worker, one finite TX. The split path shares every boundary check. */
+static const uint8_t *pending211;
+static uint32_t start211;
+uint32_t p211_remaining(void)
+{
+    return pending211 ? spi2_circ_rc(spi2_circ.txch) : 0;
+}
+int p211_dma(const struct device *dev, const uint8_t *tx, uint8_t *rx, unsigned phase);
 int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx, uint8_t *rx)
+{
+    return p211_dma(dev,tx,rx,0);
+}
+int p211_dma(const struct device *dev, const uint8_t *tx, uint8_t *rx, unsigned phase)
+#else
+int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx, uint8_t *rx)
+#endif
 {
     /* spi 指向当前 dev 的控制器寄存器，负责切换片选、请求线及读取 FIFO 状态。 */
     struct acts_spi_controller *spi;
@@ -393,7 +442,7 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     }
 
     /* 缺少可读 TX 或可写 RX 都无法交换完整一帧，返回 -EINVAL，现有会话由打开者持有。 */
-    if(!tx || !rx)
+    if(!tx || !rx || spi2_circ.txch < 0)
     {
         return -EINVAL;
     }
@@ -430,6 +479,19 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     /* 遗留事件、片选仍有效、RX 未重载或已停、SPI 忙或报错、任一 FIFO 非空都表示帧边界未就绪；
      * fail 隔离会话。
      */
+#if P4_PIPE_BENCH
+    if(phase>2 || (phase==2 ? pending211!=tx : pending211!=NULL))return -EBUSY;
+    if(phase==2){
+        start=start211;
+        pending211=NULL;
+        stage="L27_JOIN";
+        if(k_cyc_to_us_floor32(k_cycle_get_32()-start)>=SPI2_CIRC_TIMEOUT_US){
+            ret=-ETIMEDOUT;
+            goto fail;
+        }
+        goto join211;
+    }
+#endif
     if(pending || !(spi->ctrl & SPI_CTL_SS) || !(sys_read32(SPI2_DMA_REG(spi2_circ.rxch, 0)) & SPI2_CIRC_RELOAD) ||
        !rxrun || (status & (SPI_STATUS_BUSY | SPI_STATUS_ERR_MASK)) || !(status & SPI_STATUS_RX_EMPTY) ||
        !(status & SPI_STATUS_TX_EMPTY))
@@ -485,6 +547,14 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
         trace->longest_poll = 0;
     }
 
+#if P4_PIPE_BENCH
+    if(phase==1){
+        start211=start;
+        pending211=tx;
+        return 0;
+    }
+join211:
+#endif
     /* 阶段 5｜轮询 DMA 和线路。同一次循环采 TX busy、两路原始 RC、RX START、HF/TC 与 SPI_STATUS。
      * 错槽事件、FIFO 错误、TX 提前停止都会结束本帧。环尾仅按 SPI2_CIRC_RELOAD_GRACE_US 给重载瞬态 20 µs；
      * 整帧上限 SPI2_CIRC_TIMEOUT_US 为 100 ms。

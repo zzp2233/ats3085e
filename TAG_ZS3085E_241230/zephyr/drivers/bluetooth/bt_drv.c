@@ -242,6 +242,10 @@ static struct hci_data {
 #ifdef CONFIG_BT_ECC_ACTS
 static int print_hex(const char *prefix, const uint8_t *data, int size)
 {
+#if P4_TCP_BENCH || P4_SPI_BENCH || P4_ATS_TLS
+    /* L25 captures both UARTs from boot. Never serialize BT keys or packets. */
+    return 0;
+#endif
 	int n = 0;
 
 	if (!size) {

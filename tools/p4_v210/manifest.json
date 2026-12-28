@@ -1,0 +1,431 @@
+{
+  "pair": "0d4d638b",
+  "A": "5e63ac246c15",
+  "U": "8a45179a484e",
+  "ats_source": "5e63ac246c150ec4c939751909773df23c023270f09e9d1ff00fe3ae83ebef90",
+  "uma_source": "8a45179a484e4e4bccf6a24701354b960b6d9994ad1de3ff9bc20c84884188a3",
+  "proto": 210,
+  "plan": 1,
+  "cases": [
+    {
+      "id": 1,
+      "name": "edge0",
+      "tls": 0,
+      "up": 0,
+      "down": 0,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 2,
+      "name": "edge1",
+      "tls": 0,
+      "up": 1,
+      "down": 1,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 3,
+      "name": "edge359",
+      "tls": 0,
+      "up": 359,
+      "down": 359,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 4,
+      "name": "edge360",
+      "tls": 0,
+      "up": 360,
+      "down": 360,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 5,
+      "name": "edge361",
+      "tls": 0,
+      "up": 361,
+      "down": 361,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 6,
+      "name": "edge479",
+      "tls": 0,
+      "up": 479,
+      "down": 479,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 7,
+      "name": "edge480",
+      "tls": 0,
+      "up": 480,
+      "down": 480,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 8,
+      "name": "edge481",
+      "tls": 0,
+      "up": 481,
+      "down": 481,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 9,
+      "name": "edge4095",
+      "tls": 0,
+      "up": 4095,
+      "down": 4095,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 10,
+      "name": "edge4096",
+      "tls": 0,
+      "up": 4096,
+      "down": 4096,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 11,
+      "name": "edge4097",
+      "tls": 0,
+      "up": 4097,
+      "down": 4097,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 12,
+      "name": "edge4799",
+      "tls": 0,
+      "up": 4799,
+      "down": 4799,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 13,
+      "name": "edge4800",
+      "tls": 0,
+      "up": 4800,
+      "down": 4800,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 14,
+      "name": "edge4801",
+      "tls": 0,
+      "up": 4801,
+      "down": 4801,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 15,
+      "name": "edge9599",
+      "tls": 0,
+      "up": 9599,
+      "down": 9599,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 16,
+      "name": "edge9600",
+      "tls": 0,
+      "up": 9600,
+      "down": 9600,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 17,
+      "name": "edge9601",
+      "tls": 0,
+      "up": 9601,
+      "down": 9601,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 18,
+      "name": "dup",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "DUP",
+      "seconds": 30
+    },
+    {
+      "id": 19,
+      "name": "conflict",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "CONFLICT",
+      "seconds": 30
+    },
+    {
+      "id": 20,
+      "name": "stale",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "STALE",
+      "seconds": 30
+    },
+    {
+      "id": 21,
+      "name": "order",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "ORDER",
+      "seconds": 30
+    },
+    {
+      "id": 22,
+      "name": "crc",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "CRC",
+      "seconds": 30
+    },
+    {
+      "id": 23,
+      "name": "drop",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "DROP",
+      "seconds": 30
+    },
+    {
+      "id": 24,
+      "name": "cancel",
+      "tls": 0,
+      "up": 14403,
+      "down": 877,
+      "mode": 20,
+      "fault": "CANCEL",
+      "seconds": 30
+    },
+    {
+      "id": 25,
+      "name": "recover",
+      "tls": 0,
+      "up": 4801,
+      "down": 481,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 26,
+      "name": "ring4319",
+      "tls": 0,
+      "up": 4319,
+      "down": 361,
+      "mode": 9,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 27,
+      "name": "ring4320",
+      "tls": 0,
+      "up": 4320,
+      "down": 361,
+      "mode": 9,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 28,
+      "name": "ring4321",
+      "tls": 0,
+      "up": 4321,
+      "down": 361,
+      "mode": 9,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 29,
+      "name": "bad9",
+      "tls": 0,
+      "up": 4333,
+      "down": 0,
+      "mode": 9,
+      "fault": "CRC",
+      "seconds": 30
+    },
+    {
+      "id": 30,
+      "name": "sample9",
+      "tls": 0,
+      "up": 182400,
+      "down": 0,
+      "mode": 9,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 31,
+      "name": "ring9119",
+      "tls": 0,
+      "up": 9119,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 32,
+      "name": "ring9120",
+      "tls": 0,
+      "up": 9120,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 33,
+      "name": "ring9121",
+      "tls": 0,
+      "up": 9121,
+      "down": 361,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 34,
+      "name": "bad19",
+      "tls": 0,
+      "up": 9133,
+      "down": 0,
+      "mode": 19,
+      "fault": "CRC",
+      "seconds": 30
+    },
+    {
+      "id": 35,
+      "name": "sample19",
+      "tls": 0,
+      "up": 182400,
+      "down": 0,
+      "mode": 19,
+      "fault": "NONE",
+      "seconds": 30
+    },
+    {
+      "id": 36,
+      "name": "rawRef",
+      "tls": 0,
+      "up": 3393986,
+      "down": 0,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 37,
+      "name": "tls1",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 0,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 38,
+      "name": "raw1",
+      "tls": 0,
+      "up": 3393986,
+      "down": 0,
+      "mode": 0,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 39,
+      "name": "tlsRef",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 20,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 40,
+      "name": "raw2",
+      "tls": 0,
+      "up": 3393986,
+      "down": 0,
+      "mode": 0,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 41,
+      "name": "tls2",
+      "tls": 1,
+      "up": 3418027,
+      "down": 0,
+      "mode": 0,
+      "fault": "NONE",
+      "seconds": 100
+    },
+    {
+      "id": 42,
+      "name": "last",
+      "tls": 0,
+      "up": 9601,
+      "down": 877,
+      "mode": 0,
+      "fault": "NONE",
+      "seconds": 30
+    }
+  ]
+}

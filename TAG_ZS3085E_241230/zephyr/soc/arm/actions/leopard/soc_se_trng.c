@@ -72,7 +72,7 @@ int se_trng_init(void)
 {
 #if P4_SHA_OFFLINE
 	/* 现有调用在同一线程执行 init、process 和 deinit，锁跨这三个入口持有。 */
-#ifdef CONFIG_P4_TLS_BENCH
+#if defined(CONFIG_P4_TLS_BENCH) || defined(P4_ATS_TLS)
     extern int p208_se_frozen;
     if (k_mutex_lock(&TRNG_SESSION_LOCK, K_MSEC(50))) return -EBUSY;
     if (p208_se_frozen) { k_mutex_unlock(&TRNG_SESSION_LOCK); return -EIO; }
@@ -122,7 +122,7 @@ uint32_t se_trng_process(uint32_t *trng_low, uint32_t *trng_high)
 	trng_ctrl_value |= (1<<0); //TRNG enable
 	sys_write32(trng_ctrl_value, TRNG_CTRL);
 
-#ifdef CONFIG_P4_TLS_BENCH
+#if defined(CONFIG_P4_TLS_BENCH) || defined(P4_ATS_TLS)
     uint32_t start = k_cycle_get_32();
     while (!(sys_read32(TRNG_CTRL) & BIT(31))) {
         if (k_cyc_to_us_floor32(k_cycle_get_32()-start) >= 20000) {
