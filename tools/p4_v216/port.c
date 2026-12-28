@@ -82,6 +82,9 @@ static int begin(void *ctx, const char *host, unsigned port, struct p4_l25_port 
         k_msleep(1);
 #endif
     }
+#if P4_V220_RECOVERY
+    c->open_deadline = true; /* Only valid CAP and OPEN/pending replies reached this deadline. */
+#endif
     return -ETIMEDOUT;
 }
 

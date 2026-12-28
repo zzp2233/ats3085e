@@ -593,6 +593,10 @@ static __attribute__((noinline)) int put_spec(struct p4_work *w, struct p4_json 
     }
 
     /* 阶段 3｜借用本轮分片。总量核验通过才选首片，通过 part_read 将局部偏移映射回原录音，并核对 HTTPS URL；出错不会发出这次 PUT。 */
+#if P4_V220_RECOVERY
+    /* The guarded path accepts only a complete, unambiguous missing map. */
+    if (uploaded > record->size || missing != record->size - uploaded) return -1;
+#endif
     if(uploaded > record->size || missing > record->size - uploaded || p4_json_at(pending, 0, &part) ||
        field_u32(part, "offset", &w->part_offset) || field_u32(part, "length", &length) ||
        p4_json_get(part, "url", &value) != 1)
@@ -853,6 +857,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
     /* done 表示云端完成，await_progress 表示前次 PUT 需要用 init 核验进展。 */
 #if P4_V217
     uint32_t pending_end = 0;
+#if P4_V220_RECOVERY
+    bool retry_empty = false;
+#endif
 #endif
     bool done, await_progress = false;
     bool first_init            = true;   /* 仅本次上传的首次 init 可选用启动恢复入口。 */
@@ -899,6 +906,10 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
 
     /* 源摘要已核实，通知上层录音实际长度。 */
     io->event(io->context, stage, 0, r->size);
+#if P4_V220_RECOVERY
+    stage = "SOURCE_BIND";
+    if ((ret = p4_checkpoint_open(w, r))) goto fail;
+#endif
 
     /* 阶段 2｜查询服务端会话。每轮签名 POST init 都用同一 localFileId。先验证返回会话、长度及进度，再决定服务器究竟还缺哪段；超出窗口则停止新请求。
      * 每轮 init 决定当前是查询完成、继续 PUT，还是提交。 */
@@ -998,6 +1009,22 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         }
 #endif
 #if P4_V217
+#if P4_V220_RECOVERY
+        struct p4_checkpoint *intent = &w->durable.current;
+        stage = "INIT_BIND";
+        if ((ret = p4_checkpoint_authority(w, done))) goto fail;
+        stage = "PUT_UNCONFIRMED";
+        ret = P4_ERR_RECONCILE;
+        if (intent->phase == P4_BOUND && (uploaded || contiguous || done)) goto fail;
+        if (intent->phase == P4_DONE && !done) goto fail;
+        if (intent->phase == P4_COMPLETE_INTENT && !done) {
+            stage = "COMPLETE_UNCONFIRMED";
+            goto fail;
+        }
+        if (intent->phase == P4_PUT_INTENT && contiguous < intent->end &&
+            !(retry_empty && contiguous == intent->start && uploaded == contiguous)) goto fail;
+        ret = P4_ERR_PROTOCOL;
+#endif
         if(io->reconcile_only && (count || uploaded != r->size || contiguous != r->size))
         {
             stage = "PUT_UNCONFIRMED";
@@ -1087,6 +1114,20 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
                 goto fail;              /* 达到请求总数限制时不再尝试一笔 PUT。 */
             }
 
+#if P4_V220_RECOVERY
+            if (w->part_offset != contiguous || uploaded != contiguous ||
+                (retry_empty && w->part_offset == intent->start &&
+                 w->part.size != intent->end - intent->start)) {
+                stage = "PUT_UNCONFIRMED";
+                ret = P4_ERR_RECONCILE;
+                goto fail;
+            }
+            retry_empty = false;
+            stage = "PUT_CHECKPOINT";
+            if ((ret = p4_checkpoint_save(w, P4_PUT_INTENT, w->part_offset,
+                                          w->part_offset + w->part.size))) goto fail;
+            stage = "PUT";
+#endif
             ++w->requests;              /* 此次 PUT 与其他业务请求共用总上限。 */
 
             /* 清除前一次 init 的响应元信息，以便判断本次是否真正收到 HTTP。 新请求先清已收正文长
@@ -1106,6 +1147,21 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
 
             /* 只有 PUT 的 403 可作为获取新的预签名 URL 的理由。 */
 #if P4_V217
+#if P4_V220_RECOVERY
+            if (ret == P4_ERR_OPEN_TIMEOUT && io->ats_tls) {
+                retry_empty = true;
+                ret = P4_ERR_NETWORK;
+                goto retry;
+            }
+            if (!io->ats_tls && ret != P4_ERR_QUARANTINE) {
+                pending_end = intent->end;
+                if (ret || w->http < 200 || w->http >= 300) {
+                    io->event(io->context, "PUT_RECONCILE", ret, pending_end);
+                    if (ret && ret != P4_ERR_NETWORK && ret != P4_ERR_HTTP) goto fail;
+                    continue;
+                }
+            }
+#endif
             if(ret == P4_ERR_QUARANTINE)
                 goto fail;
             if(ret == P4_ERR_RECONCILE || (io->ats_tls && !ret && w->http >= 200 && w->http < 300))
@@ -1163,6 +1219,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         stage = "COMPLETE";             /* 使提交失败和之前的本地校验失败可区分。 */
 
         /* complete 同样取新时间及 nonce，并对提交正文签名。 */
+#if P4_V220_RECOVERY
+        if ((ret = p4_checkpoint_save(w, P4_COMPLETE_INTENT, 0, r->size))) goto fail;
+#endif
         ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH, false, false);
 
         /* complete 的 401/403 按设备鉴权失败分类。 */
@@ -1299,6 +1358,10 @@ success:
     }
 
     /* 只有源最终摘要也正确才发布 SYNC_SUCCESS。 */
+#if P4_V220_RECOVERY
+    stage = "COMPLETE_CHECKPOINT";
+    if ((ret = p4_checkpoint_save(w, P4_DONE, 0, r->size))) goto fail;
+#endif
     io->event(io->context, "SYNC_SUCCESS", 0, r->size);
     return 0;                           /* 业务和源校验都完成。 */
 fail:

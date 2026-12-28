@@ -19,7 +19,7 @@ FLAGS = ['V216=ON', 'ATS_TLS=OFF', 'W52_TRIM=OFF', 'READER=OFF', 'R15_TRIM=ON',
          'ECHO_BENCH=ON', 'SPI_BENCH=ON', 'V217_LIVE=ON']
 
 
-def compile_profile(out, profile, *, measure_v218=False):
+def compile_profile(out, profile, *, measure_v218=False, recovery=False):
     if measure_v218 and profile not in ('live', 'candidate'):
         raise ValueError('V218 requires the W52 live or keyless test profile')
     env = {k: v for k, v in os.environ.items() if not k.startswith('P4_') and
@@ -53,6 +53,8 @@ def compile_profile(out, profile, *, measure_v218=False):
                          (ROOT/'.local/p4_local_direct/device_key.bin').as_posix()])
         if profile == 'quiet':
             args.append('-DP4_V217_QUIET_TRACE=ON')
+        if recovery:
+            args.append('-DP4_V220_RECOVERY=ON')
         if measure_v218:
             args.append('-DP4_V218_MEASURE=ON')
         out.mkdir()

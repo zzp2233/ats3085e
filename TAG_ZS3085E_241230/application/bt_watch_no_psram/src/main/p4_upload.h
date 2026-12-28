@@ -2,6 +2,9 @@
  * 平台在 shell_p4upload 中填好 p4_io，随后调用 p4_upload_run；字段在该次同步调用返回后方可复用。 */
 #ifndef P4_UPLOAD_H
 #define P4_UPLOAD_H
+#if P4_V220_RECOVERY
+#include "p4_checkpoint.h"
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -29,7 +32,7 @@ enum p4_error {
     /* 分别表示本地配置或构造失败，以及其余 HTTP 错误。 */
     P4_ERR_LOCAL = -1007, P4_ERR_HTTP = -1008,
 #if P4_V217
-    P4_ERR_RECONCILE = -1009, P4_ERR_QUARANTINE = -1010
+    P4_ERR_RECONCILE = -1009, P4_ERR_QUARANTINE = -1010, P4_ERR_OPEN_TIMEOUT = -1011
 #endif
 };
 
@@ -129,6 +132,9 @@ struct p4_work {
     const struct p4_record *original;    /* 当前分片所借用的不可变原始录音描述。 */
     struct p4_record part;               /* 带区间读取回调和分片长度的临时源描述。 */
     uint32_t part_offset, part_size;     /* 当前分片的绝对字节偏移，以及该 ID 的分片大小提示。 */
+#if P4_V220_RECOVERY
+    struct p4_durable durable;
+#endif
     unsigned int requests;               /* 已经向 I/O 回调发起的业务请求总数。 */
 };
 /**

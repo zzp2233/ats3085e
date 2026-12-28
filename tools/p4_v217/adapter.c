@@ -118,6 +118,10 @@ static int request217_route(void *ctx, const char *spec, const uint8_t *body,
         isolated = true;
         return P4_ERR_QUARANTINE;
     }
+#if P4_V220_RECOVERY
+    if (rc == P4_ERR_LINK && job217.channel.open_deadline && !tls->body_started &&
+        job217.channel.released && !tls->release_rc) return P4_ERR_OPEN_TIMEOUT;
+#endif
     if (tls->body_started && (rc || !tls->accepted)) return P4_ERR_RECONCILE;
     return rc;
 }
