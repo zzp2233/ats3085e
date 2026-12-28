@@ -1,6 +1,9 @@
 /* 板端 P4 录音上传状态机。业务层用回调查设备时间与身份、取硬件随机数、发送 HTTPS 并回读源文件；用同一录音 ID 的 init 查询决定下一步。
  * shell_p4upload 绑定 io->request 后调用 p4_upload_run，实际 SPI 交付见 spi_link_p4.h。 */
 #include "p4_upload.h"
+#if P4_V218_MEASURE
+#include "p4_v218/stamps.h"
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -985,6 +988,15 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
             }
         }
 
+#if P4_V218_MEASURE
+        if (!io->reconcile_only &&
+            (done || (first ? (uploaded || contiguous || count != 1) :
+                              (uploaded != r->size || contiguous != r->size || count)))) {
+            stage = "V218_INIT";
+            ret = P4_ERR_PROTOCOL;
+            goto fail;
+        }
+#endif
 #if P4_V217
         if(io->reconcile_only && (count || uploaded != r->size || contiguous != r->size))
         {
@@ -1052,6 +1064,12 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
 
             /* 报告即将回读的真实文件偏移和分片长度。 */
             io->event(io->context, "PART_RANGE", (int)w->part_offset, w->part.size);
+#if P4_V218_MEASURE
+            if (!first || w->part_offset || w->part.size != r->size) {
+                ret = P4_ERR_PROTOCOL;
+                goto fail;
+            }
+#endif
             stage = "PUT";              /* 后面 I/O 失败将明确属于正文上传步骤。 */
 
             /* 已耗尽本轮网络时间预算时转 LIMIT 错误，不能继续占用 PUT 次数。 */
@@ -1082,6 +1100,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
 
             /* 记录本片结果和起点，便于对应服务端进度。 */
             io->event(io->context, stage, ret ? ret : (int)w->http, w->part_offset);
+#if P4_V218_MEASURE
+            if (ret) goto fail; /* Leave ambiguous delivery to the separate POST-only command. */
+#endif
 
             /* 只有 PUT 的 403 可作为获取新的预签名 URL 的理由。 */
 #if P4_V217
@@ -1171,9 +1192,15 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         }
 
         /* 记录已核对的服务端完成结果，随后还要验源。 */
+#if P4_V218_MEASURE
+        p218_confirm();
+#endif
         io->event(io->context, stage, (int)w->http, w->received);
         goto success;                   /* 所有成功出口统一再计算源的最终摘要。 */
     retry:
+#if P4_V218_MEASURE
+        if (!io->reconcile_only) goto fail;
+#endif
 
         /* 阶段 6｜按错误类别退避。只对可恢复网络状态退避。无 HTTP 状态受网络时间窗约束；有 HTTP 响应但无进度则受次数约束，耗尽后转失败出口。 */
         if(ret != P4_ERR_NETWORK)

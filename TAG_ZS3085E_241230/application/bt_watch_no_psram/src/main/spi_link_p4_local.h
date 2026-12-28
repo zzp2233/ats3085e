@@ -181,6 +181,17 @@ out:
 #endif
 
 /* Read-only fixture, no manifest, URL, device query, server or alternate rate. */
+#if P4_V218_MEASURE
+#include "p4_v218/stamps.h"
+static int shell_p4218cal(const struct shell *sh, size_t argc, char *argv[])
+{
+    if (argc != 1) return -EINVAL;
+    if (k_mutex_lock(&p4_local_lock, K_NO_WAIT)) return -EBUSY;
+    p218_calibrate();
+    k_mutex_unlock(&p4_local_lock);
+    return 0;
+}
+#endif
 static int shell_p4local(const struct shell *sh, size_t argc, char *argv[])
 {
     if(argc != 1)
@@ -570,7 +581,18 @@ release:
 
 static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
 {
+#if P4_V218_MEASURE
+    int route = p4_v217_select(argc, argc == 4 ? argv[3] : NULL);
+    if (route < 0) return route;
+    if (k_mutex_lock(&p4_local_lock, K_NO_WAIT)) return -EBUSY;
+    p218_begin();
+    int ret = p4_local_run_file(sh, argc, argv, false);
+    p218_end();
+    k_mutex_unlock(&p4_local_lock);
+    return ret;
+#else
     return p4_local_run_file(sh, argc, argv, false);
+#endif
 }
 
 #if P4_V217_LIVE

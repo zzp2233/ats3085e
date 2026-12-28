@@ -7,6 +7,9 @@
 #include <mbedtls/memory_buffer_alloc.h>
 #include <mbedtls/platform_util.h>
 #include "http.h"
+#if P4_V218_MEASURE
+#include "p4_v218/stamps.h"
+#endif
 
 extern int p4_tls_seed(void *, unsigned char *, size_t);
 extern int p4_tls_hw_clear(void);
@@ -232,7 +235,13 @@ static int connect_tls(struct connection *c)
         batch.cached = false;
     }
     int rc;
+#if P4_V218_MEASURE
+    p218_stamp(P218_TLS0);
+#endif
     do { rc = mbedtls_ssl_handshake(&c->ssl); } while (again(c, rc));
+#if P4_V218_MEASURE
+    if (!rc) p218_stamp(P218_TLS1);
+#endif
     t->verify_flags = mbedtls_ssl_get_verify_result(&c->ssl);
     if (expired(c)) return c->failure;
     if (t->verify_flags) return P4_ERR_AUTH;
@@ -277,9 +286,15 @@ static int put(struct connection *c)
         /* The first TLS write may consume data before reporting failure. */
         t->body_started = 1;
 #endif
+#if P4_V218_MEASURE
+        if (!t->submitted) p218_stamp(P218_BODY0);
+#endif
         rc = write_all(c, job.block, n);
         if (rc) return rc;
         t->submitted += n;
+#if P4_V218_MEASURE
+        if (t->submitted == record->size) p218_stamp(P218_BODY1);
+#endif
     }
     for (;;) {
         if (expired(c)) return c->failure;
@@ -302,6 +317,9 @@ static int put(struct connection *c)
     }
     if (mbedtls_ssl_get_bytes_avail(&c->ssl) ||
         (job.reply.status < 300 && t->submitted != record->size)) return P4_ERR_PROTOCOL;
+#if P4_V218_MEASURE
+    p218_stamp(P218_REPLY);
+#endif
     return expired(c);
 }
 
