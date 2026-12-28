@@ -150,7 +150,9 @@ def main(archive, through, output):
         for key in ('body_ms', 'total_ms', 'body_Mbps', 'total_Mbps'):
             values = [sample[key] for sample in successful]
             if values:
-                print(route, key, 'n', len(values), 'min/median/max', min(values), median(values), max(values))
+                precision = '.6f' if key.endswith('Mbps') else '.1f'
+                print(route, key, 'n', len(values), 'min/median/max',
+                      *(format(v, precision) for v in (min(values), median(values), max(values))))
     for index in range(0, len(rows) - 1, 2):
         pair = rows[index:index + 2]
         names = '/'.join(row['test_id'] for row in pair)
@@ -158,8 +160,11 @@ def main(archive, through, output):
             print(names, 'no complete pair')
             continue
         arms = {row['route']: measure(row) for row in pair}
-        print(names, 'A minus B', *(f'{key}={arms["A"][key] - arms["B"][key]:.6f}'
-                                     for key in ('body_ms', 'total_ms', 'body_Mbps', 'total_Mbps')))
+        differences = []
+        for key in ('body_ms', 'total_ms', 'body_Mbps', 'total_Mbps'):
+            delta = arms['A'][key] - arms['B'][key]
+            differences.append(f'{key}={delta:.6f}' if key.endswith('Mbps') else f'{key}={delta}')
+        print(names, 'A minus B', *differences)
 
 
 if __name__=='__main__':
