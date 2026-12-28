@@ -43,6 +43,11 @@ struct p4_tls_client {
     unsigned submitted, accepted, verify_flags, heap_peak, heap_headers, stack_spare;
     /* NULL preserves the L28 one-shot path. */
     struct p4_tls_session *session;
+#if P4_V217
+    unsigned body_started;
+    unsigned reply_status, reply_bytes, read_idle_ms, read_elapsed_ms;
+    int read_rc, read_io_rc, close_notify_rc, release_rc;
+#endif
 };
 
 /* Synchronous p4_io.request callback for PUT only. Requires thread context.

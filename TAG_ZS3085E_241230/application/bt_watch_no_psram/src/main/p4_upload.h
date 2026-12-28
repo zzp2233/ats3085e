@@ -27,7 +27,10 @@ enum p4_error {
     P4_ERR_PROTOCOL = -1004, P4_ERR_AUTH = -1005, P4_ERR_LIMIT = -1006,
 
     /* 分别表示本地配置或构造失败，以及其余 HTTP 错误。 */
-    P4_ERR_LOCAL = -1007, P4_ERR_HTTP = -1008
+    P4_ERR_LOCAL = -1007, P4_ERR_HTTP = -1008,
+#if P4_V217
+    P4_ERR_RECONCILE = -1009, P4_ERR_QUARANTINE = -1010
+#endif
 };
 
 /* init 同时承担新建会话和查询同一录音服务端进度。 */
@@ -89,6 +92,10 @@ struct p4_io {
     /* 可选。init 对账通过后报告服务端进度，返回负值可结束本次上传。 */
     int (*init_progress)(void *context, uint32_t uploaded, uint32_t contiguous, uint32_t total,
                          unsigned int pending_parts, bool done);
+#if P4_V217
+    unsigned ats_tls;  /* Per command. The zero-initialized binding stays on SPI HTTPS. */
+    bool reconcile_only;  /* Only INIT and COMPLETE are permitted for an already submitted file. */
+#endif
 };
 struct p4_work {
     /* 业务响应和签名正文内置，请求规格由调用方提供独占缓冲。 */
@@ -115,6 +122,9 @@ struct p4_work {
     uint32_t network_started;            /* 首次网络不可用时记录的单调毫秒计数。 */
     unsigned int network_retries;        /* 自上次出现可见上传进展以来的网络等待次数。 */
     bool network_waiting;                /* 标识网络恢复窗口是否已经启动。 */
+#if P4_V217
+    uint32_t utc_ms;
+#endif
     uint32_t utc;                        /* 由设备信息回调更新，用于 POST 的 UTC 整秒时间。 */
     const struct p4_record *original;    /* 当前分片所借用的不可变原始录音描述。 */
     struct p4_record part;               /* 带区间读取回调和分片长度的临时源描述。 */

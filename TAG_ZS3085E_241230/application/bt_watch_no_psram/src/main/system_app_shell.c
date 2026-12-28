@@ -2989,6 +2989,12 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
 #elif P4_READER
 #ifdef CONFIG_P4_W52_TRIM
         SHELL_CMD_ARG(p4local, NULL, "Offline START_SHORT /NOR:/p4large35.m4a", shell_p4local, 1, 0),
+#if P4_V217_QUIET_TRACE
+        SHELL_CMD_ARG(p4quiet, NULL, "Synthetic PAIR: short|long|bad|show|clear", shell_p4quiet, 2, 0),
+#endif
+#if P4_V217_LIVE
+        SHELL_CMD_ARG(p4reconcile, NULL, "Signed INIT/COMPLETE only <m4a path> <manifest path>", shell_p4reconcile, 3, 0),
+#endif
 #endif
         SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path>", shell_p4uploadfile),
 #else

@@ -7,6 +7,9 @@
 
 /* 一次硬件片选下交换 512 个字节，MOSI 和 MISO 共用时钟。文件 DATA 的有效正文最多为其中的 480 字节。 */
 #define SPI2_CIRC_BYTES 512u
+#if P4_V217_QUIET_TRACE
+struct spi2_quiet_sample *spi2_quiet_sample;
+#endif
 #include "r11_frame.h"
 #if P4_R14_DIAG
 struct r11_frame *r11_active;
@@ -27,7 +30,7 @@ struct r11_frame *r11_active;
         uint32_t blocks, rx_starts;
         bool active, failed;    /* active 表示持锁，failed 表示须关闭会话再继续。 */
     } spi2_circ;
-#if P4_TCP_BENCH || P4_SPI_BENCH
+#if P4_TCP_BENCH || P4_SPI_BENCH || P4_V217
 int p209_spi_mask(void)
 {
     return spi2_circ.active && spi2_circ.rxch>=0 && spi2_circ.txch>=0 ?
@@ -506,6 +509,16 @@ int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx,
     if(trace)
         trace->t[1] = k_cycle_get_32();
     memcpy(spi2_dma_tx, tx, SPI2_CIRC_BYTES);
+#if P4_V217_QUIET_TRACE
+    struct spi2_quiet_sample *sample = spi2_quiet_sample;
+    if(sample) {
+        memcpy(sample->tx, spi2_dma_tx, SPI2_CIRC_BYTES);
+        sample->block = spi2_circ.blocks;
+        sample->ctrl = spi->ctrl;
+        sample->status = status;
+        sample->tx_valid = true;
+    }
+#endif
     if(trace)
         trace->t[2] = k_cycle_get_32();
     stage = "TX_CONFIG";
@@ -686,6 +699,17 @@ join211:
     if(trace)
         trace->t[6] = k_cycle_get_32();
     memcpy(rx, spi2_dma_rx + slot * SPI2_CIRC_BYTES, SPI2_CIRC_BYTES);
+#if P4_V217_QUIET_TRACE
+    if(sample) {
+        sample->completed = k_cycle_get_32();
+        sample->selected = start;
+        sample->remaining = remaining;
+        sample->tx_remaining = txrem;
+        sample->pending = pending;
+        memcpy(sample->rx, rx, SPI2_CIRC_BYTES);
+        sample->rx_valid = true;
+    }
+#endif
     if(trace) {
         trace->t[7] = k_cycle_get_32();
         uint32_t gap = trace->t[5] - trace->last_poll;

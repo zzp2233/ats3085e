@@ -6,6 +6,13 @@
 
 cmake_minimum_required(VERSION 3.13.1)
 
+option(P4_V217_LIVE "Allow explicitly selected recording PUT to the approved slot" OFF)
+option(P4_V217 "Isolated W52 recording PUT via ATS TLS and SPI2" OFF)
+option(P4_V217_QUIET_TRACE "Keyless W52 synthetic FINISH/QUERY board probe" OFF)
+if(P4_V217_QUIET_TRACE AND (NOT P4_V217 OR P4_V217_LIVE OR P4_DEVICE_KEY_FILE))
+  message(FATAL_ERROR "QUIET trace requires a keyless V217 diagnostic build")
+endif()
+option(P4_V216 "V2.0.16 local transparent stream model only" OFF)
 option(P4_ATS_TLS "L28 offline PUT client, no automatic binding" OFF)
 option(P4_ECHO_BENCH "L30 isolated TLS endpoints over SPI echo" OFF)
 option(P4_PIPE_BENCH "L27 bounded TLS/SPI diagnostic" OFF)
@@ -31,6 +38,33 @@ endif()
 if(NOT p4_local_board)
   set(p4_local_board "$ENV{BOARD}")
 endif()
+if(P4_V217_LIVE)
+  get_filename_component(p217_root "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+  if(NOT P4_V217 OR NOT P4_DEVICE_KEY_FILE STREQUAL "${p217_root}/.local/p4_local_direct/device_key.bin"
+      OR NOT EXISTS "${P4_DEVICE_KEY_FILE}")
+    message(FATAL_ERROR "V217 requires the approved local W52 signing path")
+  endif()
+  set(p217_ca "${p217_root}/artifacts/p3_sheca_20261123/object_root.der")
+  file(SHA256 "${p217_ca}" p217_sha)
+  if(NOT p217_sha STREQUAL "9bea11c976fe014764c1be56a6f914b5a560317abd9988393382e5161aa0493c")
+    message(FATAL_ERROR "V217 requires the existing UCA root")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${p217_ca}")
+  file(READ "${p217_ca}" p217_hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," p217_bytes "${p217_hex}")
+  file(WRITE "${CMAKE_BINARY_DIR}/p217_ca.h" "static const uint8_t p217_root_der[] = {${p217_bytes}};\n")
+endif()
+if(P4_V217 AND (P4_V216 OR NOT P4_ATS_TLS OR NOT P4_W52_TRIM OR NOT P4_READER
+    OR P4_ECHO_BENCH OR P4_PIPE_BENCH OR P4_SPI_BENCH OR P4_TCP_BENCH OR P4_TLS_BENCH
+    OR P4_R15_TRIM OR P4_R14_DIAG OR P4_LOCAL_FAULT_TEST OR P4_BUNDLE_DIR
+    OR (P4_DEVICE_KEY_FILE AND NOT P4_V217_LIVE)))
+  message(FATAL_ERROR "V217 requires an isolated P4_ATS_TLS W52 reader")
+endif()
+if(P4_V216 AND (NOT P4_ATS_TLS OR NOT P4_W52_TRIM OR NOT P4_READER
+    OR P4_ECHO_BENCH OR P4_PIPE_BENCH OR P4_SPI_BENCH OR P4_TCP_BENCH OR P4_TLS_BENCH
+    OR P4_R15_TRIM OR P4_R14_DIAG OR P4_LOCAL_FAULT_TEST OR P4_BUNDLE_DIR OR P4_DEVICE_KEY_FILE))
+  message(FATAL_ERROR "V216 requires an isolated keyless P4_ATS_TLS W52 reader")
+endif()
 if(P4_ECHO_BENCH)
   if(P4_ATS_TLS OR P4_PIPE_BENCH OR P4_SPI_BENCH OR P4_TCP_BENCH OR P4_TLS_BENCH OR EXTRA_CONF_FILE)
     message(FATAL_ERROR "L30 requires a standalone build")
@@ -40,7 +74,7 @@ endif()
 if(P4_ATS_TLS)
   if(P4_PIPE_BENCH OR P4_SPI_BENCH OR P4_TCP_BENCH OR P4_TLS_BENCH
      OR NOT P4_W52_TRIM OR NOT P4_READER OR P4_R15_TRIM OR EXTRA_CONF_FILE
-     OR P4_DEVICE_KEY_FILE OR EXISTS "${CMAKE_BINARY_DIR}/src/main/p4_local_key.h")
+     OR (NOT P4_V217_LIVE AND (P4_DEVICE_KEY_FILE OR EXISTS "${CMAKE_BINARY_DIR}/src/main/p4_local_key.h")))
     message(FATAL_ERROR "L28 requires a separate keyless W52 reader build")
   endif()
   list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/src/main/p4_tls/client.conf")
@@ -166,6 +200,9 @@ target_link_libraries(app INTERFACE ${CMAKE_CURRENT_LIST_DIR}/prebuild/bt_produc
 # 下一层根据 Kconfig 值选择应用子目录，主应用代码位于 src/main。
 if(P4_READER)
   # The SPI entropy adapter and the SoC TRNG driver must share the SHA mutex.
+  if(P4_V217_QUIET_TRACE)
+    zephyr_compile_definitions(P4_V217_QUIET_TRACE=1)
+  endif()
   zephyr_compile_definitions(P4_SHA_OFFLINE=1)
   target_compile_definitions(app PRIVATE P4_READER=1 SPI_LINK_BOOT_SYNC=1
     P4_FILE10_PUT=1 P4_FILE10_PACKED_REAL=1 P4_FILE10_DATA_HZ=8000000u)
@@ -183,6 +220,10 @@ if(P4_READER)
   endif()
 endif()
 if(P4_ATS_TLS)
+  if(P4_V217_LIVE)
+    target_compile_definitions(app PRIVATE P4_V217_LIVE=1)
+    target_include_directories(app PRIVATE "${CMAKE_BINARY_DIR}")
+  endif()
   include("${CMAKE_CURRENT_LIST_DIR}/src/main/p4_tls/client.cmake")
 endif()
 add_subdirectory(src)

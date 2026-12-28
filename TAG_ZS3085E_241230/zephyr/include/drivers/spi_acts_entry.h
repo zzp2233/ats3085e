@@ -53,6 +53,14 @@ int spi_acts_spi2_circular_open(const struct device *dev, const struct spi_confi
  * @note        调用者按当前单块或配对规则取得 READY。函数同步等待有限 TX、持续重载的 RX 和 SPI 线路均达到本槽的结束条件，将 512 字节复制到 rx 后才返回成功。硬件故障后须 close。
  */
 int spi_acts_spi2_circular_transfer(const struct device *dev, const uint8_t *tx, uint8_t *rx);
+#if P4_V217_QUIET_TRACE
+struct spi2_quiet_sample {
+    uint8_t tx[512], rx[512];
+    uint32_t block, ctrl, status, selected, completed, pending, remaining, tx_remaining;
+    bool tx_valid, rx_valid;
+};
+extern struct spi2_quiet_sample *spi2_quiet_sample;
+#endif
 /* 仅会话所有者可在两帧之间调用。成功表示 HOSC 回读为指定频率，RX 环保持运行。 */
 /**
  * @brief        在两帧之间切换 SPI2 的 SCK，保持 RX DMA 环运行。

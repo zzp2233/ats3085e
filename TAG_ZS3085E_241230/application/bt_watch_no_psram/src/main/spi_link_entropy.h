@@ -82,6 +82,10 @@ static int sfile_entropy_sample(uint32_t *low, uint32_t *high)
         *high = sys_read32(TRNG_MR);           /* 同次采样的高 32 位。 */
     }
 
+#if P4_V217
+    /* Acknowledge completion with the TRNG clock enabled, as in se_trng_process. */
+    sys_write32(sys_read32(TRNG_CTRL) & ~1u, TRNG_CTRL);
+#endif
     sys_write32(0, TRNG_CTRL);                 /* 关闭本次 TRNG 操作，在超时路径也执行。 */
 
     /* 仅当本次自行开启 SE 时钟才关闭，保留其他调用者原有的时钟状态。 */

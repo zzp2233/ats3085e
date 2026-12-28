@@ -14,6 +14,22 @@ static char p4_local_spec[P4_SPEC_MAX + 1];
 static K_MUTEX_DEFINE(p4_local_lock);
 
 #include "p4_local_source.h"
+#if P4_V217
+#include "p4_v217/spi217.inc"
+#if P4_V217_LIVE
+#include "p4_v217/live217.h"
+#include "p217_ca.h"
+const struct p4_v217_profile *p4_v217_profile(void)
+{
+    static const struct p4_v217_profile deployment = {
+        .key = p4_local_key, .key_size = sizeof(p4_local_key),
+        .anchor = p217_root_der, .anchor_size = sizeof(p217_root_der),
+        .host = P4_LIVE217_HOST, .port = P4_LIVE217_PORT
+    };
+    return &deployment;
+}
+#endif
+#endif
 
 /* 文件源和 SPI 上传任务放在同一对象内，回调借用关系跟随本次 Shell 调用。 */
 struct p4_local_job {
@@ -73,6 +89,96 @@ void p4_w52_report(void)
 }
 
 int p4_w52_verify_local(struct p4_work *work, const struct p4_record *record);
+
+#if P4_V217_QUIET_TRACE
+static int quiet_response(void *ctx, uint32_t offset, const uint8_t *data, unsigned int len)
+{
+    return offset == 0 && len == 4 && !memcmp(data, "Q217", 4) ? 0 : -EBADMSG;
+}
+
+static int shell_p4quiet(const struct shell *sh, size_t argc, char *argv[])
+{
+    if(argc != 2 || k_mutex_lock(&p4_local_lock, K_NO_WAIT))
+        return -EBUSY;
+    int ret = 0;
+    if(!strcmp(argv[1], "show")) {
+        if(!quiet_trial) {
+            ret = -ENOENT;
+            goto out;
+        }
+        for(unsigned int i = 0; i < quiet_trial->events; ++i)
+            shell_print(sh, "QT E %u cmd=%u half=%u wait_us=%u", i, quiet_trial->event[i].cmd,
+                        quiet_trial->event[i].half, quiet_trial->event[i].wait);
+        for(unsigned int i = 0; i < quiet_trial->samples; ++i) {
+            struct spi2_quiet_sample *s = &quiet_trial->pair[i];
+            shell_print(sh, "QT S %u block=%u ctrl=%08x status=%08x selected=%u completed=%u pending=%08x rxrem=%u txrem=%u",
+                        i, s->block, s->ctrl, s->status, s->selected, s->completed, s->pending, s->remaining, s->tx_remaining);
+            for(unsigned int dir = 0; dir < 2; ++dir) {
+                if(dir ? !s->rx_valid : !s->tx_valid)
+                    continue;
+                for(unsigned int off = 0; off < SWAP_BLOCK_SIZE; off += 16) {
+                    const uint8_t *p = (dir ? s->rx : s->tx) + off;
+                    shell_print(sh, "QT %s %u %u %08x %08x %08x %08x", dir ? "RX" : "TX",
+                                i, off, sfile_u32(p), sfile_u32(p+4), sfile_u32(p+8), sfile_u32(p+12));
+                }
+            }
+        }
+        shell_print(sh, "QT END");
+    } else if(!strcmp(argv[1], "clear")) {
+        if(quiet_trial) {
+            k_heap_free(&sys_mem_pool, quiet_trial);
+            quiet_trial = NULL;
+        }
+    } else {
+        bool short_hold = !strcmp(argv[1], "short"), bad = !strcmp(argv[1], "bad");
+        bool http_short = !strcmp(argv[1], "http-short"), http_bad = !strcmp(argv[1], "http-bad");
+        bool low_rate = !strcmp(argv[1], "http-long-div14");
+        bool post = !strcmp(argv[1], "http-post") || !strcmp(argv[1], "http-post-bad");
+        http_bad |= !strcmp(argv[1], "http-post-bad");
+        bool fixture = post || http_short || http_bad || low_rate || !strcmp(argv[1], "http-long");
+        if(!fixture && !short_hold && !bad && strcmp(argv[1], "long")) { ret = -EINVAL; goto out; }
+        if(quiet_trial) { ret = -EBUSY; goto out; }
+        ret = epd_transfer_begin();
+        if(ret) goto out;
+        quiet_trial = k_heap_alloc(&sys_mem_pool, sizeof(*quiet_trial), K_NO_WAIT);
+        if(quiet_trial) {
+            memset(quiet_trial, 0, sizeof(*quiet_trial));
+            quiet_trial->corrupt = bad || http_bad;
+            struct sfile_sender *x = &quiet_trial->sender;
+            x->delivery_command = P4_FILE10_START_SHORT;
+            x->size = 277;
+            x->hold_ms = short_hold || http_short ? 20 : 9230;
+            struct sfile_http_files fixture_http = {0};
+            if(fixture) {
+                const char *spec = http_short ? "POST\nhttps://fixture.invalid/short\n" :
+                                                "POST\nhttps://fixture.invalid/long\n";
+                fixture_http.spec_data = (const uint8_t *)spec;
+                fixture_http.spec_size = strlen(spec);
+                fixture_http.group_blocks = SFILE_GROUP;
+                fixture_http.receive = quiet_response;
+                fixture_http.release_after_read = true;
+                x->delivery_command = SFILE_START_HTTP;
+                x->http = &fixture_http;
+            }
+            x->read_block = sfile_read_generated;
+            x->bad_block = UINT32_MAX;
+            /* Fill unused bytes in both controls exclusively from the synthetic trial. */
+            memset(s_swap_tx, 0, SWAP_BLOCK_SIZE);
+            ret = post ? sfile_run_w52_post(sh, x) :
+                         sfile_run_context(sh, x, NULL, true, low_rate ? 2300000u : SFILE_HTTPS_HZ);
+            if(fixture && !ret && (!fixture_http.response_complete || fixture_http.http_code != 200 ||
+                                   fixture_http.response_size != 4)) ret = -EBADMSG;
+            x->http = NULL;
+            shell_print(sh, "QT RESULT tid=%u hold_ms=%u groups=%u crc=%08x samples=%u ret=%d",
+                        x->tid, x->hold_ms, x->groups, x->crc ^ UINT32_MAX, quiet_trial->samples, ret);
+        } else ret = -ENOMEM;
+        epd_transfer_end();
+    }
+out:
+    k_mutex_unlock(&p4_local_lock);
+    return ret;
+}
+#endif
 
 /* Read-only fixture, no manifest, URL, device query, server or alternate rate. */
 static int shell_p4local(const struct shell *sh, size_t argc, char *argv[])
@@ -235,7 +341,7 @@ static int shell_p4packed(const struct shell *sh, size_t argc, char *argv[])
  * @retval        0 表示完成业务。参数错误、源文件不符、传输或服务端错误向 Shell 返回。
  * @note          阶段 1 校验参数 → 2 检查配置和建立任务 → 3 验证录音并上传 → 4 关闭文件及回收。
  */
-static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
+static int p4_local_run_file(const struct shell *sh, size_t argc, char *argv[], bool reconcile_only)
 {
 #if P4_INIT_TRACE
     const uint32_t command_uptime_ms = k_uptime_get_32();
@@ -292,9 +398,17 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
         return -EINVAL;
     }
 #else
+#if P4_V217_LIVE
+    int route = reconcile_only ? (argc == 3u ? 1 : -EINVAL) :
+                p4_v217_select(argc, argc == 4u ? argv[3] : NULL);
+    if(route < 0 || file10_test_arg || rate_arg)
+#else
     if(argc != 3u && !group200 && !file10_test_arg && !rate_arg)
+#endif
     {
-#if P4_READER
+#if P4_V217_LIVE
+        shell_error(sh, "Usage: app p4uploadfile <m4a path> <manifest path> [--ats-tls]");
+#elif P4_READER
         shell_error(sh, "Usage: app p4uploadfile <m4a path> <manifest path>");
 #else
         shell_error(sh, "Usage: app p4uploadfile <m4a path> <manifest path> [--group200]");
@@ -386,7 +500,18 @@ static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
             shell_print(sh, "P4 FILE INJECT armed=%u mode=%s", (unsigned int)fault, argv[3]);
         }
 #endif
-#if defined(P4_LOCAL_DEVICE_KEY)
+#if P4_V217
+#if P4_V217_LIVE
+        job->spi.io.ats_tls = route;
+        job->spi.io.reconcile_only = reconcile_only;
+        job->spi.context.ats_tls = route;
+        if(reconcile_only)
+            shell_print(sh, "P4 V217 reconcile only");
+        else
+            shell_print(sh, "P4 V217 PUT route=%s", route ? "ATS_TLS" : "LEGACY");
+#endif
+        ret = p4_v217_upload(&job->spi.work, p4_local_spec, record, &job->spi.io);
+#elif defined(P4_LOCAL_DEVICE_KEY)
         ret = p4_upload_run(&job->spi.work, p4_local_spec, record, p4_local_key, sizeof(p4_local_key), &job->spi.io);
 #elif defined(P4_EMBEDDED_VALIDATION)
         ret = p4_upload_run(&job->spi.work, p4_local_spec, record, p4_fixture_key, p4_fixture_key_size, &job->spi.io);
@@ -442,4 +567,16 @@ release:
     k_mutex_unlock(&p4_local_lock);
     return ret;
 }
+
+static int shell_p4uploadfile(const struct shell *sh, size_t argc, char *argv[])
+{
+    return p4_local_run_file(sh, argc, argv, false);
+}
+
+#if P4_V217_LIVE
+static int shell_p4reconcile(const struct shell *sh, size_t argc, char *argv[])
+{
+    return p4_local_run_file(sh, argc, argv, true);
+}
+#endif
 #endif

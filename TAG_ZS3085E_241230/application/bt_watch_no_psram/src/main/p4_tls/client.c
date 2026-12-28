@@ -53,6 +53,9 @@ struct connection {
     struct p4_tls_client *client;
     uint32_t started, last_io, epoch;
     int failure;
+#if P4_V217
+    int io_rc;
+#endif
 };
 
 /* The live connection and the saved session are mutually exclusive between
@@ -114,6 +117,9 @@ static int progress(struct connection *c, int rc, size_t n, int want)
 {
     if (rc == -EAGAIN) return want;
     if (rc <= 0 || (size_t)rc > n) {
+#if P4_V217
+        c->io_rc = rc;
+#endif
         c->failure = P4_ERR_LINK;
         return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
@@ -266,6 +272,11 @@ static int put(struct connection *c)
         if (pending || mbedtls_ssl_check_pending(&c->ssl)) break;
         unsigned n = MIN(record->size - t->submitted, sizeof job.block);
         if (record->read(record->source, t->submitted, job.block, n)) return P4_ERR_SOURCE;
+#if P4_V217
+        if (check_time(c) || !valid_chain()) return P4_ERR_AUTH;
+        /* The first TLS write may consume data before reporting failure. */
+        t->body_started = 1;
+#endif
         rc = write_all(c, job.block, n);
         if (rc) return rc;
         t->submitted += n;
@@ -274,6 +285,15 @@ static int put(struct connection *c)
         if (expired(c)) return c->failure;
         rc = mbedtls_ssl_read(&c->ssl, job.block, sizeof job.block);
         if (again(c, rc)) continue;
+#if P4_V217
+        if (rc <= 0 && rc != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+            uint32_t tnow = now();
+            t->read_rc = rc;
+            t->read_io_rc = c->io_rc;
+            t->read_idle_ms = tnow - c->last_io;
+            t->read_elapsed_ms = tnow - c->started;
+        }
+#endif
         if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) rc = p4_reply_eof(&job.reply);
         else if (rc <= 0) return c->failure ? c->failure : P4_ERR_LINK;
         else rc = p4_parse_reply(&job.reply, job.block, rc);
@@ -298,15 +318,22 @@ static int check_pool(struct p4_tls_client *t)
 
 /* Always use the original channel for teardown, even if the caller switched
  * routing or policy. Never replay a PUT, including after a failed close. */
-static int disconnect(bool notify, bool save)
+static int disconnect(bool notify, bool save, bool drain)
 {
     struct connection *c = &batch.conn;
     int rc = 0;
     if (notify) {
         do { rc = mbedtls_ssl_close_notify(&c->ssl); } while (again(c, rc));
+#if P4_V217
+        c->client->close_notify_rc = rc;
+#endif
         if (rc) rc = c->failure ? c->failure : P4_ERR_LINK;
     }
-    if (batch.io->close(batch.channel, !notify || rc) && !rc) rc = P4_ERR_LINK;
+    int released = batch.io->close(batch.channel, !drain || rc);
+#if P4_V217
+    c->client->release_rc = released;
+#endif
+    if (released && !rc) rc = P4_ERR_LINK;
     batch.live = false;
     if (!rc && save) {
         const mbedtls_ssl_session *s = mbedtls_ssl_get_session_pointer(&c->ssl);
@@ -325,7 +352,7 @@ static int disconnect(bool notify, bool save)
 static int discard(void)
 {
     if (!batch.active) return 0;
-    int rc = batch.live ? disconnect(false, false) : 0;
+    int rc = batch.live ? disconnect(false, false, false) : 0;
     mbedtls_ssl_session_free(&batch.saved);
     size_t used, headers;
     mbedtls_memory_buffer_alloc_cur_get(&used, &headers);
@@ -425,7 +452,7 @@ static int transaction(struct p4_tls_client *t)
         rc = probe(c);
         if (rc < 0) return rc;
         if (rc || now() - batch.idle >= IDLE_MS) {
-            rc = disconnect(rc != 2, true);
+            rc = disconnect(rc != 2, true, rc != 2);
             if (rc) return rc;
         }
     }
@@ -440,27 +467,49 @@ static int transaction(struct p4_tls_client *t)
         if (t->verify_flags) return P4_ERR_AUTH;
         s->path = P4_TLS_REUSED;
     }
+#if P4_V217
+    if (!valid_chain() || check_time(c)) return P4_ERR_AUTH;
+#else
     if (!valid_chain() || (s && check_time(c))) return P4_ERR_AUTH;
+#endif
     if (s && s->path != P4_TLS_FULL && now() - batch.born >= LIFETIME_MS)
         return P4_ERR_AUTH;
 
     rc = put(c);
     if (rc) return rc;
+#if P4_V217
+    /* Keep the validated receipt even if subsequent teardown fails. */
+    t->reply_status = job.reply.status;
+    t->reply_bytes = job.reply.used;
+#endif
     bool eligible = s && job.reply.status < 300 && t->submitted == job.record->size &&
                     within_lifetime();
     bool framed = job.reply.fixed || job.reply.chunked || job.reply.status == 204;
     int state = 0;
-    if (eligible && framed && batch.io->probe) {
+    if ((eligible
+#if P4_V217
+         || (!s && t->reply_status < 300 && t->submitted == job.record->size)
+#endif
+         ) && framed && batch.io->probe) {
         state = probe(c);
         if (state < 0) return state;
     }
     if (eligible && keep && framed && !job.reply.close && !state && within_lifetime()) {
         batch.idle = now();
     } else {
-        rc = disconnect(state != 2, eligible && within_lifetime());
+        bool drain = state != 2;
+#if P4_V217
+        /* TCP EOF after a complete framed receipt still permits a bridge drain. */
+        if (!s && state == 2) drain = true;
+#endif
+        rc = disconnect(state != 2, eligible && within_lifetime(), drain);
         if (rc) return rc;
     }
+#if P4_V217
+    if (check_time(c) || !valid_chain()) return P4_ERR_AUTH;
+#else
     if (s && check_time(c)) return P4_ERR_AUTH;
+#endif
     return expired(c);
 }
 
@@ -470,7 +519,7 @@ static void put_worker(void *p1, void *p2, void *p3)
     int rc;
     if (job.release) {
         batch.conn.started = batch.conn.last_io = now();
-        rc = batch.live ? disconnect(true, false) : 0;
+        rc = batch.live ? disconnect(true, false, true) : 0;
     } else rc = transaction(t);
     if (p4_tls_hw_clear() || (batch.active && check_pool(t))) rc = P4_ERR_LOCAL;
     if (rc || job.release || (!batch.live && !batch.cached) || !within_lifetime()) {
@@ -542,6 +591,11 @@ int p4_tls_request(void *ctx, const char *spec, const uint8_t *body,
     struct p4_tls_session *s = t->session;
     if (s) s->path = s->offered = s->live = s->cached = 0;
     t->submitted = t->accepted = t->heap_peak = t->heap_headers = t->stack_spare = 0;
+#if P4_V217
+    t->body_started = 0;
+    t->reply_status = t->reply_bytes = t->read_idle_ms = t->read_elapsed_ms = 0;
+    t->read_rc = t->read_io_rc = t->close_notify_rc = t->release_rc = 0;
+#endif
     t->verify_flags = UINT32_MAX;
     if (received) *received = 0;
     if (http) *http = 0;

@@ -1,6 +1,7 @@
 /* 板端 P4 录音上传状态机。业务层用回调查设备时间与身份、取硬件随机数、发送 HTTPS 并回读源文件；用同一录音 ID 的 init 查询决定下一步。
  * shell_p4upload 绑定 io->request 后调用 p4_upload_run，实际 SPI 交付见 spi_link_p4.h。 */
 #include "p4_upload.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #if P4_SOURCE_TIMING
@@ -140,7 +141,8 @@ static int safe_text(const char *s)
  * @note             签名阶段单独调用，让其局部数组在进入更深的 SPI 驱动和日志调用前退栈。
  */
 static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8_t *key, size_t key_size,
-                                                  const struct p4_io *io, const char *path, bool first)
+                                                  const struct p4_io *io, const char *path, bool first,
+                                                  bool reconcile)
 {
 
     /* parts：六个指针依次引用方法、路径、IMEI、时间戳、nonce 和正文摘要。 */
@@ -154,6 +156,9 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
     /* 阶段 1｜取得设备身份与时间。通过 io->device 读取 IMEI 和 UTC，再取得随机 nonce。身份变更、时间未就绪或随机源失败时不生成请求。 */
     /* 首次 init 可选用带有限恢复的 DEVICE 查询。后续重试及 complete 沿用普通查询回调。 */
     ret = (first && io->first_device ? io->first_device : io->device)(io->context, w->sign.imei, &w->utc);
+#if P4_V217
+    w->utc_ms = io->now_ms(io->context);
+#endif
 
     /* 取设备信息失败时保留网络错误，其余转换为链路错，避免签未知设备。 */
     if(ret)
@@ -162,8 +167,7 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
     }
 
     /* UTC 早于约定门槛、IMEI 长度非 15，或随机源失败时都不能构造此次签名。 */
-    if(w->utc < 1735689600u || strlen(w->sign.imei) != 15 ||
-       io->random(io->context, w->sign.random, sizeof(w->sign.random)))
+    if(w->utc < 1735689600u || strlen(w->sign.imei) != 15)
     {
         /* 设备时间须至少为 2025 年起点，同时获取本次独立的随机数。 */
         return -1;
@@ -180,6 +184,28 @@ static __attribute__((noinline)) int prepare_post(struct p4_work *w, const uint8
 
     /* 已锁定 IMEI 后本次读值若改变，拒绝跨设备沿用同一上传任务。 */
     if(w->imei[0] && strcmp(w->imei, w->sign.imei))
+    {
+        return -1;
+    }
+
+    ret = io->random(io->context, w->sign.random, sizeof(w->sign.random));
+#if P4_V217
+    if(reconcile && io->ats_tls && ret == -EBUSY)
+    {
+        /* Only a busy SE can be tried again, before any POST is sent. */
+        io->event(io->context, "POST_RANDOM", ret, 1);
+        io->sleep_ms(io->context, 10);
+        ret = io->random(io->context, w->sign.random, sizeof(w->sign.random));
+        io->event(io->context, "POST_RANDOM", ret, 2);
+    }
+    else if(io->ats_tls && ret)
+    {
+        io->event(io->context, "POST_RANDOM", ret, 1);
+    }
+#else
+    (void)reconcile;
+#endif
+    if(ret)
     {
         return -1;
     }
@@ -297,15 +323,18 @@ static bool network_expired(const struct p4_work *w, const struct p4_io *io)
  * @retval           成功返回 0，构造与 I/O 错误透传，超出预算返回 P4_ERR_LIMIT。
  */
 static int signed_post(struct p4_work *w, const uint8_t *key, size_t key_size, const struct p4_io *io,
-                       const char *path, bool first)
+                       const char *path, bool first, bool reconcile)
 {
     /* prepare_post 填好 w->spec。io->request 同步发送 w->body 中的 JSON，回填本次 HTTP 状态和响
      * 应字节数；调用前先检查网络窗口和请求次数。签名之前先获得新设备时间及 nonce，重试不会复用旧
      * 签名。 ret 接收 prepare_post 的签名准备结果，只有成功才调用传输回调。
      */
-    int ret = prepare_post(w, key, key_size, io, path, first);
+    int ret = prepare_post(w, key, key_size, io, path, first, reconcile);
     if(ret)                          /* 若签名准备失败，原样返回，不占用一次 HTTP 传输。 */
     {
+#if P4_V217
+        if(io->ats_tls) io->event(io->context, "POST_PREP", ret, reconcile);
+#endif
         return ret;
     }
 
@@ -819,6 +848,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
     struct p4_json res, pending;
 
     /* done 表示云端完成，await_progress 表示前次 PUT 需要用 init 核验进展。 */
+#if P4_V217
+    uint32_t pending_end = 0;
+#endif
     bool done, await_progress = false;
     bool first_init            = true;   /* 仅本次上传的首次 init 可选用启动恢复入口。 */
 
@@ -892,7 +924,13 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         /* 进入签名前消费首次标记。后续对账沿用常规查询，即使本次签名准备失败也不恢复标记。 */
         const bool first = first_init;
         first_init       = false;
-        ret              = signed_post(w, key, key_size, io, P4_INIT_PATH, first);
+        ret              = signed_post(w, key, key_size, io, P4_INIT_PATH, first,
+#if P4_V217
+                                       pending_end != 0
+#else
+                                       false
+#endif
+                                       );
 
         /* 签名 POST 的鉴权处理和预签名 PUT 不同。 */
         ret = request_error(ret, w->http, false);
@@ -947,6 +985,14 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
             }
         }
 
+#if P4_V217
+        if(io->reconcile_only && (count || uploaded != r->size || contiguous != r->size))
+        {
+            stage = "PUT_UNCONFIRMED";
+            ret = P4_ERR_RECONCILE;
+            goto fail;
+        }
+#endif
         /* 服务器已确认完成时直接作最终验源，避免重复 PUT 或 complete。 */
         if(done)
         {
@@ -954,6 +1000,17 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         }
 
         /* 阶段 3｜对比实际进度。只用服务端返回的字节进度恢复重试预算，PUT 返回成功也不提前推进。无进展的下一轮按有界策略退避。 */
+#if P4_V217
+        /* Require positive coverage of the last transmitted interval. A
+         * different pending URL or unrelated progress cannot authorize replay. */
+        if(pending_end && contiguous < pending_end)
+        {
+            stage = "PUT_UNCONFIRMED";
+            ret = P4_ERR_RECONCILE;
+            goto fail;
+        }
+        pending_end = 0;
+#endif
         if(uploaded > high || contiguous > high_contiguous)
         {
             retries            = 0;     /* 真实进展重新给予有限次数的重试预算。 */
@@ -1027,6 +1084,19 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
             io->event(io->context, stage, ret ? ret : (int)w->http, w->part_offset);
 
             /* 只有 PUT 的 403 可作为获取新的预签名 URL 的理由。 */
+#if P4_V217
+            if(ret == P4_ERR_QUARANTINE)
+                goto fail;
+            if(ret == P4_ERR_RECONCILE || (io->ats_tls && !ret && w->http >= 200 && w->http < 300))
+            {
+                pending_end = w->part_offset + w->part.size;
+                if(ret)
+                {
+                    io->event(io->context, "PUT_RECONCILE", ret, pending_end);
+                    continue;
+                }
+            }
+#endif
             ret = request_error(ret, w->http, true);
 
             /* PUT 失败先经 request_error 分类，再转统一重试或终止分支。 */
@@ -1072,7 +1142,7 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         stage = "COMPLETE";             /* 使提交失败和之前的本地校验失败可区分。 */
 
         /* complete 同样取新时间及 nonce，并对提交正文签名。 */
-        ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH, false);
+        ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH, false, false);
 
         /* complete 的 401/403 按设备鉴权失败分类。 */
         ret = request_error(ret, w->http, false);

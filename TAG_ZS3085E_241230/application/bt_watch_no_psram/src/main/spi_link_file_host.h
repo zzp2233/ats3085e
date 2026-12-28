@@ -82,6 +82,9 @@ struct sfile_http_files {
     /* 分别表示全部响应页已收齐、SPI 或清理阶段失败。 */
     bool response_complete, link_failed;
     bool transport_fault;        /* 保留实际传输失败，包括后续 RESYNC 成功的 CRC 故障。 */
+#if P4_V217
+    bool release_after_read;
+#endif
     unsigned int wire_status;    /* 保存从机文件协议状态，使上层区分 HTTP、交付与链路错误。 */
 
 #ifdef P4_SPI_DIAG
@@ -318,6 +321,17 @@ static bool sfile_pair_mode;    /* 跨命令保存双方已完成的配对模式
  * @retval    0 电平匹配，负值为 GPIO、状态或超时错误。
  * @note      阶段 1 等待本次 → 2 累计等待时间并记录峰值。
  */
+#if P4_V217_QUIET_TRACE
+struct quiet_trial {
+    struct sfile_sender sender;
+    struct spi2_quiet_sample pair[2];
+    uint32_t wait_us;
+    unsigned int samples, events;
+    struct { uint32_t wait; uint8_t cmd, half; } event[64];
+    bool corrupt;
+};
+static struct quiet_trial *quiet_trial;
+#endif
 static int sfile_wait_ready(struct sfile_sender *x)
 {
     /* 文件模式默认 2000 ms；网络组确认等操作可通过发送上下文指定时限。 */
@@ -325,9 +339,17 @@ static int sfile_wait_ready(struct sfile_sender *x)
 
     /* timeout：特定控制阶段可给更长等待，其他情况沿用 2000 ms。 */
     uint32_t timeout = x->ready_timeout_ms ? x->ready_timeout_ms : SFILE_READY_TIMEOUT_MS;
+#if P4_V217_QUIET_TRACE
+    if(quiet_trial && x == &quiet_trial->sender && x->hold_ms)
+        timeout = MAX(timeout, x->hold_ms + 2000u);
+#endif
 
     /* 阶段 1｜等待本次。READY 授权 -ret：同步等待持有的授权电平，失败锁存由 READY 层处理。 */
     int ret = swap_ready_wait_timeout(&waited, timeout);
+#if P4_V217_QUIET_TRACE
+    if(quiet_trial && x == &quiet_trial->sender)
+        quiet_trial->wait_us = waited;
+#endif
 #if P4_R14_DIAG
     struct p4_wait_log *d = x->wait_log;
     if(d && d->query_pending)
@@ -475,7 +497,28 @@ static int sfile_exchange(struct sfile_sender *x)
 #endif
 
         /* 阶段 3｜交换一个物理块。spi_acts_spi2_circular_transfer 用 s_swap_tx 发出本块，同时把 RX 环中刚完成的槽复制到 s_swap_rx。调用返回后才可读取应答或复用发送区；负值交给会话层关闭驱动。 */
+#if P4_V217_QUIET_TRACE
+        if(quiet_trial && x == &quiet_trial->sender) {
+            unsigned int i = quiet_trial->events;
+            if(i < ARRAY_SIZE(quiet_trial->event)) {
+                quiet_trial->event[i].wait = x->half_pair ? 0 : quiet_trial->wait_us;
+                quiet_trial->event[i].cmd = s_swap_tx[2];
+                quiet_trial->event[i].half = x->half_pair;
+                ++quiet_trial->events;
+            }
+            i = quiet_trial->samples;
+            if((i == 0 && !x->half_pair && s_swap_tx[2] == SFILE_FINISH) || i == 1) {
+                if(quiet_trial->corrupt && i == 0)
+                    s_swap_tx[SFILE_PAIR_WITNESS_OFFSET] ^= 1u;
+                spi2_quiet_sample = &quiet_trial->pair[i];
+                ++quiet_trial->samples;
+            }
+        }
+#endif
         ret = spi_acts_spi2_circular_transfer(x->dev, s_swap_tx, s_swap_rx);
+#if P4_V217_QUIET_TRACE
+        spi2_quiet_sample = NULL;
+#endif
 
         /* 配对审计与恢复通知共用这一次应答 CRC 检查。 */
         bool check_reply = !ret && x->paired;
@@ -2191,6 +2234,27 @@ static int sfile_send_body_groups(struct sfile_sender *x)
  */
 static int sfile_send_body(struct sfile_sender *x)
 {
+#if P4_V217_QUIET_TRACE
+    if(quiet_trial && x == &quiet_trial->sender) {
+        /* Synthetic single-group experiment: leave the group result outstanding so
+         * the very next READY is consumed by FINISH. The peer still checks its
+         * worker's completed length and CRC, and the host still requires FINISH ACK.
+         * Never count this GROUP_END as an acknowledged group. */
+        int rc = sfile_send_data(x, 0, false);
+        if(!rc)
+            rc = sfile_end_pair(x);
+        if(rc || !x->paired || x->half_pair)
+            return rc ? rc : -EPROTO;
+        if(++x->request == 0)
+            ++x->request;
+        sfile_frame(s_swap_tx, SFILE_MASTER, SFILE_GROUP_END, x->tid, 0, x->request, 0);
+        rc = sfile_exchange(x);
+        if(rc)
+            return rc;
+        sfile_frame(s_swap_tx, SFILE_MASTER, SFILE_QUERY, x->tid, 0, x->request, 0);
+        return sfile_exchange(x);
+    }
+#endif
 #if P4_FILE10_PUT
     if(x->put_file10)
     {
@@ -2567,8 +2631,17 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
     if(x->url || x->http)
     {
         /* 在首次发给从机前取得 48 字节硬件 TLS 种子。 */
+#if P4_V217_QUIET_TRACE
+        if(quiet_trial && x == &quiet_trial->sender && x->http) {
+            /* Public test vector. The extra START cookie is rejected by LIVE firmware. */
+            memset(params + 4, 0, SFILE_HTTPS_SEED_BYTES);
+            ret = 0;
+        } else
+#endif
+        {
         ret = sfile_entropy_fill(params + 4, SFILE_HTTPS_SEED_BYTES);
         shell_print(sh, "SPI HTTPS SEED source=SE_TRNG bytes=%u ret=%d", SFILE_HTTPS_SEED_BYTES, ret);
+        }
 
         /* 熵源失败时不发送无种子的网络请求，unlock 归还唤醒锁和参数缓冲。 */
         if(ret)
@@ -2729,6 +2802,12 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
 
             /* 通用 HTTP 的开始载荷比固定部分多一个 16 位元数据长度。 */
             param_len = SFILE_HTTPS_START_FIXED + 2u;
+#if P4_V217_QUIET_TRACE
+            if(quiet_trial && x == &quiet_trial->sender) {
+                sfile_put32(params + param_len, 0x37313251u);
+                param_len += 4;
+            }
+#endif
 
 #ifdef P4_RADIO_TEST
             /* 射频测试模式非零才扩展 START 参数，普通 HTTP 保持标准帧长。 */
@@ -2900,6 +2979,15 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
                 /* 返回实际回读错误，使调用者不会把未验证的响应当作成功。 */
                 ret                      = result_ret;
             }
+#if P4_V217
+            /* R10 保留响应页供重读。切换 CAP 前用同一 tid 释放缓存，未确认时禁止开新通道。 */
+            else if(!ret && x->http->release_after_read && x->http->http_code >= 200 &&
+                    x->http->http_code < 300 && sfile_control(x, SFILE_ABORT, 0, NULL, 0))
+            {
+                x->link_failed = true;
+                ret = -EIO;
+            }
+#endif
         }
     }
 
@@ -3133,6 +3221,28 @@ static int sfile_run(const struct shell *sh, struct sfile_sender x, const char *
      * 将副本地址交由实际发送逻辑，旧诊断调用方式保持一致。 */
     return sfile_run_context(sh, &x, name, pair, hz);
 }
+
+#if P4_V217_LIVE || P4_V217_QUIET_TRACE
+/* W52 GPIO60 drives MOSI. The caller owns the transfer lock across this exchange. */
+static int sfile_run_w52_post(const struct shell *sh, struct sfile_sender *x)
+{
+    const uint32_t reg = GPION_CTL(60);
+    uint32_t original = sys_read32(reg);
+    if((original & GPIO_CTL_MFP_MASK) != 3u) /* SPI2 mux */
+        return -EBUSY;
+    uint32_t active = (original & ~GPIO_CTL_PADDRV_MASK) | GPIO_CTL_PADDRV_LEVEL(1);
+    sys_write32(active, reg);
+    int ret = -EIO;
+    if(sys_read32(reg) == active)
+        ret = sfile_run_context(sh, x, NULL, true, 2300000u);
+    sys_write32(original, reg);
+    if(sys_read32(reg) != original) {
+        x->link_failed = true;
+        return -EIO;
+    }
+    return ret;
+}
+#endif
 
 /**
  * @brief          只读打开本地文件，验证范围后将整个文件或选定字节交付从机。

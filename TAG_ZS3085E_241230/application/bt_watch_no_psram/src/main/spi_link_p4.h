@@ -35,6 +35,9 @@
         const struct shell *shell;      /* 当前执行命令的串口 Shell。 */
 #ifdef P4_LOCAL_UPLOAD
         bool group200;                 /* 只对本地录音的 PUT 请求扩大 SPI 分组。 */
+#if P4_V217
+        bool ats_tls;
+#endif
 #endif
 #if P4_FILE10_PUT
         /* 本地命令选择的 PUT 注入类型。fired 在同一次 P4 上传的多次请求之间保留。 */
@@ -217,6 +220,10 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
 
     /* 重置上一次 HTTP 传输的规格、发送器和源视图，回调在同一 Shell 线程同步执行。 */
     memset(http, 0, sizeof(*http));
+#if P4_V217
+    static const char init_prefix[] = "POST\n" P4_ORIGIN P4_INIT_PATH "\n";
+    http->release_after_read = c->ats_tls && !record && !strncmp(spec, init_prefix, sizeof(init_prefix) - 1);
+#endif
 #ifdef P4_LOCAL_UPLOAD
     if(c->group200 && record)
     {
@@ -348,7 +355,12 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
 
     /* 阶段 3｜运行文件协议会话。sfile_run_context 负责驱动、READY 和远端 FINISH；可选诊断快照在会话结束后输出并释放，避免串口输出扰动时序。
      * 设备交付必须走配对文件协议，时钟由验证构建参数给出。 */
-    ret = sfile_run_context(c->shell, x, NULL, true, P4_SPI_TEST_HZ);
+#if P4_V217_LIVE
+    if(c->ats_tls && body && !record && !strncmp(spec, "POST\n", 5))
+        ret = sfile_run_w52_post(c->shell, x);
+    else
+#endif
+        ret = sfile_run_context(c->shell, x, NULL, true, P4_SPI_TEST_HZ);
 #if P4_FILE10_PUT
     if(x->put_file10)
         c->file10_test_fired = x->file10_test_fired;
@@ -610,7 +622,11 @@ static int p4_spi_query_device(void *context, char imei[16], uint32_t *utc, bool
 
     /* 原始 IMEI 没有终止符，复制十五字节后在本地补零。 */
     imei[15] = 0;
+#if P4_V217
+    shell_print(c->shell, "P4 DEVICE utc=%u", *utc);
+#else
     shell_print(c->shell, "P4 DEVICE utc=%u imei_suffix=%.4s", *utc, imei + 11);
+#endif
 #if !P4_R14_DIAG
     p4_spi_stack(c, "DEVICE");                    /* 在设备查询结束而接近签名路径时记录栈余量。 */
 #endif

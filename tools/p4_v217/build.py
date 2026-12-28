@@ -1,0 +1,109 @@
+"""Build only. No device, packaging or external configuration."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import json
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent / 'p4_v216'))
+from build import APP, SDK, audit, sha
+
+OUT = ROOT / '.local/t217'
+PRE = ROOT / '.local/t216'
+EPOCH = {'daily': '1798452951', 'r15': '1798453005', 'candidate': '1798452951'}
+FLAGS = ['V216=ON', 'ATS_TLS=OFF', 'W52_TRIM=OFF', 'READER=OFF', 'R15_TRIM=ON',
+         'BUNDLE_DIR=forbidden', 'DEVICE_KEY_FILE=forbidden', 'LOCAL_FAULT_TEST=ON',
+         'ECHO_BENCH=ON', 'SPI_BENCH=ON', 'V217_LIVE=ON']
+
+
+def compile_profile(out, profile):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('P4_') and
+           k not in ('OVERLAY_CONFIG', 'CONF_FILE', 'EXTRA_CONF_FILE', 'CMAKE_ARGS')}
+    env['SOURCE_DATE_EPOCH'] = EPOCH.get(profile, EPOCH['candidate'])
+    OUT.mkdir(exist_ok=True, parents=True)
+    if out.exists():
+        raise FileExistsError(out)
+    with out.with_suffix('.log').open('xb') as log:
+        def run(*args, check=True):
+            return subprocess.run(args, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, check=check)
+
+        if profile in ('daily', 'r15'):
+            run(sys.executable, '-B', HERE.parent/'p4_v214/build.py', profile, '--output', out)
+            return
+        py = Path(sys.executable).parent
+        gcc = Path(env['GNUARMEMB_TOOLCHAIN_PATH'])
+        paths = [py, py/'Scripts', gcc/'bin', *map(Path, env['PATH'].split(os.pathsep))]
+        env.update(CCACHE_DIR=str(out/'ccache'), ZEPHYR_BASE=str(SDK/'zephyr'),
+                   ZEPHYR_TOOLCHAIN_VARIANT='gnuarmemb', PYTHONUTF8='1',
+                   PATH=os.pathsep.join(str(p) for p in paths if not (p/'sh.exe').is_file()))
+        cmake = py/'Scripts/cmake.exe'
+        args = [cmake, '-G', 'MinGW Makefiles', '-DCMAKE_MAKE_PROGRAM=C:/Actions/ZEPHYR_SDK/1.10/bin/make.exe',
+                '-DUSE_CCACHE=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-S', APP,
+                '-DBOARD=ats3085e_dev_watch_ext_nor', '-DEPD_UTF8_TRIAL=OFF',
+                '-DOVERLAY_CONFIG=epd_se0390nqz02.conf;epd_se0368nqw52.conf;epd_v193_w52.conf',
+                '-DP4_LOCAL_UPLOAD=ON', '-DP4_W52_TRIM=ON', '-DP4_READER=ON',
+                '-DP4_ATS_TLS=ON', '-DP4_V217=ON']
+        if profile == 'live':
+            args.extend(['-DP4_V217_LIVE=ON', '-DP4_DEVICE_KEY_FILE='+
+                         (ROOT/'.local/p4_local_direct/device_key.bin').as_posix()])
+        if profile == 'quiet':
+            args.append('-DP4_V217_QUIET_TRACE=ON')
+        out.mkdir()
+        if profile == 'conflicts':
+            for flag in FLAGS:
+                d = out / flag.split('=')[0]
+                rc = run(*args, '-B', d, '-DUSER_CACHE_DIR='+str(d/'cache'), '-DP4_'+flag, check=False)
+                assert rc.returncode and not (d/'compile_commands.json').exists()
+            return
+        run(*args, '-B', out, '-DUSER_CACHE_DIR='+str(out/'cache'))
+        run(cmake, '--build', out, '-j', '12')
+
+
+def verify(out, profile):
+    if profile == 'conflicts':
+        assert out.with_suffix('.log').read_bytes().count(b'V217 requires') == len(FLAGS)
+        print('rejected', FLAGS)
+        return
+    cache = (out/'CMakeCache.txt').read_text('utf8')
+    assert 'P4_V216:BOOL=OFF' in cache
+    assert 'P4_V217:BOOL='+('ON' if profile in ('candidate', 'quiet') else 'OFF') in cache
+    result = audit(out, 'candidate' if profile == 'quiet' else profile, before=True)
+    if profile == 'quiet':
+        assert 'P4_V217_QUIET_TRACE:BOOL=ON' in cache and 'P4_V217_LIVE:BOOL=OFF' in cache
+        assert {'shell_p4quiet', 'spi2_quiet_sample'} <= {name for name, *_ in result[1]}
+    elif profile != 'candidate':
+        assert result == audit(PRE/('fixed'+profile), profile)
+        print('identical BIN and effective symbols')
+        return
+    names = {name for name, *_ in result[1]}
+    assert {'p4_v217_upload', 'p4_v217_profile', 'p4_v217_exchange', 'p4_v217_block',
+            'spi_acts_spi2_circular_transfer', 'p209_tx_park', 'request217_route'} <= names
+    assert not list(out.rglob('p4_local_key.h'))
+    commands = {Path(c['file']).resolve(): c['command'] for c in
+                json.loads((out/'compile_commands.json').read_text('utf8'))}
+    main = APP/'src/main'
+    for path in (HERE/'frame.c', HERE/'adapter.c', main/'system_app_shell.c', main/'p4_upload.c',
+                 SDK/'zephyr/drivers/spi/spi_acts.c'):
+        assert '-DP4_V217=1' in commands[path], path
+        print('compiled', path, sha(path))
+    dep, = (out/'CMakeFiles/app.dir').rglob('frame.c.obj.d')
+    assert (HERE/'wire.h').as_posix().lower() in dep.read_text().replace('\\', '/').lower()
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('assertions required')
+    parser = argparse.ArgumentParser()
+    parser.add_argument('profile', choices=[*EPOCH, 'conflicts', 'quiet'])
+    parser.add_argument('name')
+    parser.add_argument('--audit-only', action='store_true')
+    args = parser.parse_args()
+    assert args.name.isalnum()
+    folder = OUT/args.name
+    if not args.audit_only:
+        compile_profile(folder, args.profile)
+    verify(folder, args.profile)
+    print('PASS', args.profile)
