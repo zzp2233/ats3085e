@@ -29,3 +29,7 @@ COM4 和 COM6 的宿主读线程在读到整行后取同一 perf_counter_ns()。
 L35 专项对账未找到同笔权威回执。现场模块身份与受控本机签名身份已比对一致。原服务的只读分片进度 GET 受当前网络代理限制，实际请求数为零。桌面审核后，执行端连续核验 W52 锁空闲，正常重启双端，验证 UMA 新工作区和同轮全量离线传输，再为其余四笔各自冷启动并过门。L35 原 ID 和原始失败样本保留。
 
 从 ATS 根复核实测运行 `python -B tools/p4_v218/review.py tools/p4_v218/live-round1.csv`，预期退出 1 并报告 `NO_COMPARISON`。合成自测单独运行 `python -B tools/p4_v218/review.py tools/p4_v218/synthetic.csv`，预期退出 0。归档路径为 `artifacts/board_test/V2/P4_V2_0/V2.0.18/`，其中 `ACCEPTANCE.md` 记录逐笔事件、锁、构建、双板回执和提交范围。
+
+## L35 事后对账（2026-12-29）
+
+北京时间 00:30:30，宿主用已核对的原设备身份和 L35 原测试 ID，向正式服务发出一次只读分片进度 GET。服务返回 HTTP 200、业务码 `00000`、状态 `SYNCING`，累计入账 **0 B**、从文件头连续入账 **0 B**，待传分片数未知。本次查询发出的 INIT、PUT 和 COMPLETE 均为 0 次。原笔仍按采集超时记失败，正文是否曾发送、原笔结束时刻仍缺现场证据。[脱敏回执](../../artifacts/board_test/V2/P4_V2_0/V2.0.18/L35/ledger-get-result.json)
