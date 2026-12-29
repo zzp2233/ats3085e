@@ -217,7 +217,7 @@ class Host(ats.Device):
         c.reg_write(b.R[0],rc&0xffffffff)
         c.reg_write(b.UC_ARM_REG_PC,c.reg_read(b.UC_ARM_REG_LR))
 
-    def test(self,mode,fault=''):
+    def test(self,mode,fault='', *, compact=False):
         peer = self.board
         self.fault = peer.inject = fault
         peer.fault = 'scratch' if fault=='scratch' else ''
@@ -239,8 +239,10 @@ class Host(ats.Device):
             return
         assert not ret and not peer.error,(ret,peer.error,self.blocks)
         assert peer.proof==(run,n,expected) and (self.length,self.crc)==(n,expected)
-        batches=(n+4799)//4800
-        assert self.blocks==10+14*batches and self.grants==5+5*batches
+        payload = 4637 if compact else 4800
+        batches = (n+payload-1)//payload
+        assert self.blocks == 10 + (12 if compact else 14)*batches
+        assert self.grants == 5 + (3 if compact else 5)*batches
         used = len(bytes(c.mem_read(self.stack-4096,4096)).lstrip(b'\xb6'))
         print('PASS',batches,n,hex(expected),'blocks',self.blocks,'grants',self.grants,
               'UMA stack',peer.stack(),'ATS stack',used,flush=True)

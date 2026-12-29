@@ -12,7 +12,8 @@ from vendor_package import L40, Snapshot, build, input_hash, verify_package
 
 
 def publish(folder, stage, pen, revision=1, memory=False):
-    require(stage in (18, 19, 20, 21) and 48 <= pen <= 999, 'unsupported round')
+    compact_memory = stage == 25 and pen == 138 and memory
+    require((stage in (18, 19, 20, 21) and 48 <= pen <= 999) or compact_memory, 'unsupported round')
     tag = f'P4_V2_0_V2.0.{stage}_L{pen}'
     dest = BASE / f'V2.0.{stage}' / f'L{pen}'
     if revision > 1:
@@ -36,20 +37,24 @@ def publish(folder, stage, pen, revision=1, memory=False):
                 b'-DP4_V219_OVERLAP=1' in (folder/'compile_commands.json').read_bytes(),
                 'unexpected overlap build')
     if pen == 87 or 'P4_V219_COMPACT:BOOL=ON' in cache.splitlines():
-        require(stage == 19 and not memory and pen >= 87 and
+        require(compact_memory or (stage == 19 and not memory and pen >= 87 and
                 (0x02190087).to_bytes(4,'little') in raw and
                 all('P4_V219_'+name+':BOOL=ON' in cache.splitlines()
                     for name in ('RING', 'RING_LIVE', 'COMPACT')) and
-                b'-DP4_V219_COMPACT=1' in (folder/'compile_commands.json').read_bytes(),
+                b'-DP4_V219_COMPACT=1' in (folder/'compile_commands.json').read_bytes()),
                 'unexpected compact build')
     switches = ['V220_RECOVERY', 'W52_TRIM', 'READER', 'LOCAL_UPLOAD']
     if memory:
-        require(stage == 19 and 'P4_V217_LIVE:BOOL=OFF' in cache.splitlines()
+        require((stage == 19 or compact_memory) and 'P4_V217_LIVE:BOOL=OFF' in cache.splitlines()
                 and not (folder/'src/main/p4_local_key.h').exists()
                 and not re.search(r'^P4_DEVICE_KEY_FILE:[^=]+=.+$', cache, re.M), 'not keyless')
         switches += ['V217', 'V218_MEASURE', 'V219_COMPARE', 'V219_RING', 'V219_MEMORY',
                      'V219_DRAIN_FETCH', 'V219_ARM_FETCH']
         cmds = (folder/'compile_commands.json').read_bytes()
+        if compact_memory:
+            switches += ['V219_COMPACT']
+            require(b'-DP4_V219_COMPACT=1' in cmds and b'-DP4_V219_OVERLAP=1' not in cmds,
+                    'compact fixture profile')
         require(b'CONFIG_SHELL_STACK_SIZE=4096' in (folder/'zephyr/.config').read_bytes().splitlines()
                 and b'-DP4_V219_MEMORY=1' in cmds and not any(x in cmds for x in
                 (b'P4_LOCAL_DEVICE_KEY', b'P4_V217_LIVE=1', b'P4_V220_RESPONSE_LOSS',

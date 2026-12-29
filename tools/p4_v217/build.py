@@ -26,7 +26,7 @@ def compile_profile(out, profile, *, measure_v218=False, recovery=False,
     if overlap_v219 and not compact_v219:
         raise ValueError('overlap requires compact ring')
     negotiated = ring_live_v219 or ring_model_v219
-    if compact_v219 and not negotiated:
+    if compact_v219 and not (negotiated or memory_v219):
         raise ValueError('compact requires an explicit negotiated ring profile')
     if negotiated:
         if (ring_live_v219 == ring_model_v219 or profile != ('live' if ring_live_v219 else 'candidate')

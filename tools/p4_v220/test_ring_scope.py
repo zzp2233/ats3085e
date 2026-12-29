@@ -7,9 +7,9 @@ import unittest
 from ring_scope import analyze, pattern
 
 
-def fixture(path, mode='1', boot=True, *, fault='', at=11, keep=None, partial=False):
+def fixture(path, mode='1', boot=True, *, fault='', at=11, keep=None, partial=False, compact=False):
     path.mkdir(parents=True)
-    expected = pattern(mode,boot)
+    expected = pattern(mode,boot,compact)
     windows = expected[:keep]
     # Piecewise constant little-endian bit spans. 25 samples per microsecond.
     size = len(windows)*30000+8192
@@ -79,6 +79,16 @@ class RingTest(unittest.TestCase):
         self.assertEqual((report['windows'],report['expected_grants']),(234,85))
         self.assertEqual(report['windows_by_rate'],{'4000000':10,'8000000':224})
         self.assertEqual(report['gaps']['FETCH2->NEXT']['gap_us']['count'],15)
+
+    def test_compact_sixteen(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/'capture'
+            fixture(path, '16', False, compact=True)
+            report = analyze(path, '16', False, compact=True)
+            self.assertTrue(report['passed'], report['first_error'])
+            self.assertEqual((report['windows'], report['expected_grants']), (214, 56))
+            self.assertEqual(report['batch_period_us']['count'], 16)
+            self.assertFalse(analyze(path, '16', False)['passed'])
 
     def test_early_stop(self):
         result = self.sample(keep=12)

@@ -5,24 +5,25 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean, median, quantiles
 
 from spi_scope import cs_edges, span
 
 MODES = {'1':1, '2':2, '16':16, 'full':708}
 
 
-def pattern(mode, boot):
+def pattern(mode, boot, compact=False):
     # frame.c: pair217 for OPEN and its IDLE drain, one initial ARM pair,
     # then ten DATA and four independently authorized chunks at 8 MHz.
     groups = []
     if boot:
         groups.extend((name,0,4,1) for name in ('BOOT','BOOT_QUERY_1','BOOT_QUERY_2'))
     groups.extend((name,0,4,2) for name in ('OPEN','OPEN_DRAIN','ARM'))
-    for batch in range(1,MODES[mode]+1):
+    batches = ({'1':2, '2':3, '16':17, 'full':732} if compact else MODES)[mode]
+    for batch in range(1,batches+1):
         groups.append(('DATA',batch,8,10))
-        groups.extend(('FETCH'+str(i),batch,8,1) for i in range(3))
-        groups.append(('END' if batch == MODES[mode] else 'NEXT',batch,8,1))
+        groups.extend(('FETCH'+str(i),batch,8,1) for i in range(1 if compact else 3))
+        groups.append(('END' if batch == batches else 'NEXT',batch,8,1))
     groups.extend((name,0,4,2) for name in ('CLOSE','CLOSE_DRAIN'))
     return [(name,batch,mhz,grant,slot) for grant,(name,batch,mhz,count) in enumerate(groups,1)
             for slot in range(1,count+1)]
@@ -82,7 +83,7 @@ def clocks(file, start, stop, rate):
                 first_rise=start+first if count else None,last_rise=start+last if count else None)
 
 
-def analyze(directory, mode=None, boot=None):
+def analyze(directory, mode=None, boot=None, *, compact=False):
     directory = Path(directory)
     if directory.is_file():
         meta = directory
@@ -97,7 +98,7 @@ def analyze(directory, mode=None, boot=None):
         raise ValueError('specify --mode 1, 2, 16 or full')
     if boot is None:
         boot = mode == '1'
-    expected = pattern(mode,boot)
+    expected = pattern(mode,boot,compact)
     cfg,rate,files,n,proofs,issues = channels(meta)
     def us(t):
         return round(1000000*t/rate,3)
@@ -175,7 +176,7 @@ def analyze(directory, mode=None, boot=None):
                 gap_summary[label][key] = stats(samples)
     tail = rows[-1]['cs_high'] if rows else 0
     trailing = ready[bisect_left(ready,tail):]
-    return dict(mode=mode,boot=boot,capture_id=cfg.get('captureId'),sample_hz=rate,
+    result = dict(mode=mode,boot=boot,capture_id=cfg.get('captureId'),sample_hz=rate,
                 samples=n,duration_us=us(n),files=proofs,capture_issues=issues,
                 capture_complete=not issues,windows=len(rows),expected_windows=len(expected),
                 expected_grants=expected[-1][3],observed_grant_starts=sum(r['slot']==1 for r in rows),
@@ -184,6 +185,12 @@ def analyze(directory, mode=None, boot=None):
                 last_cs_to_ready_us=us(trailing[0]-tail) if trailing else None,
                 open_cs_sample=start,tail_us=us(n-tail),first_error=errors[0] if errors else None,
                 errors=errors,gaps=gap_summary,frames=rows,passed=not issues and not errors)
+    if compact and result['passed']:
+        starts = [r['cs_low'] for r in rows if r['phase'] == 'DATA' and r['slot'] == 1]
+        periods = [us(b-a) for a, b in zip(starts, starts[1:])]
+        result['batch_period_us'] = dict(**stats(periods),
+            p95=round(quantiles(periods, n=20, method='inclusive')[18], 3) if len(periods) > 1 else periods[0])
+    return result
 
 
 def main():
@@ -192,8 +199,9 @@ def main():
     cli.add_argument('--output',type=Path)
     cli.add_argument('--mode',choices=tuple(MODES))
     cli.add_argument('--boot',choices=('yes','no'))
+    cli.add_argument('--compact', action='store_true')
     args = cli.parse_args()
-    result = analyze(args.directory,args.mode,None if args.boot is None else args.boot=='yes')
+    result = analyze(args.directory,args.mode,None if args.boot is None else args.boot=='yes', compact=args.compact)
     if args.output:
         data = json.dumps(result,indent=2)+'\n'
         if args.output.exists():
