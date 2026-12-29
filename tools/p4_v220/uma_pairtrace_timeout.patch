@@ -1,0 +1,171 @@
+diff --git a/startup/app_release/demo/spi_link_dma_circular.h b/startup/app_release/demo/spi_link_dma_circular.h
+index 0c7844d..764b68f 100644
+--- a/startup/app_release/demo/spi_link_dma_circular.h
++++ b/startup/app_release/demo/spi_link_dma_circular.h
+@@ -305,7 +305,7 @@ static SPI_LINK_DMA_CODE int lc_boundary(const LC_TRACE *t, unsigned int s)
+  * @param  slot  [输入]预计已完成的槽号，0 或 1。
+  * @retval       0 稳定，-231 边界或快照不一致，其他透传 lc_fault 的映射、总线、SSP、通道或配置错误。
+  */
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+ /* 仅恢复 PAIR 时直接用调用方提供的存储接收第二份原始快照。 */
+ static SPI_LINK_DMA_CODE int lc_stable_sample(unsigned int slot, LC_TRACE *out)
+ #else
+@@ -314,7 +314,7 @@ static SPI_LINK_DMA_CODE int lc_stable_boundary(unsigned int slot)
+ {
+     /* a 和 b 分别保存前后两次寄存器快照，比对两者以验证槽边界是否静止。 */
+     LC_TRACE a, b;
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+     LC_TRACE *second = out ? out : &b;
+ #endif
+     int ret;                                 /* ret：保留每次硬件故障检查结果。 */
+@@ -330,7 +330,7 @@ static SPI_LINK_DMA_CODE int lc_stable_boundary(unsigned int slot)
+     }
+ 
+     __asm__ volatile("dsb" ::: "memory");    /* 保证访问顺序，再取得一组新读数。 */
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+     lc_snapshot(second);
+     ret = lc_fault(second);
+ #else
+@@ -345,13 +345,13 @@ static SPI_LINK_DMA_CODE int lc_stable_boundary(unsigned int slot)
+     }
+ 
+     /* 两次都要满足对应槽边界，且两份快照逐字段相同。 */
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+     return lc_boundary(&a, slot) && lc_boundary(second, slot) && !memcmp(&a, second, sizeof(a)) ? 0 : -231;
+ #else
+     return lc_boundary(&a, slot) && lc_boundary(&b, slot) && !memcmp(&a, &b, sizeof(a)) ? 0 : -231;
+ #endif
+ }
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+ static int lc_stable_boundary(unsigned int slot)
+ {
+     return lc_stable_sample(slot, NULL);
+@@ -726,7 +726,7 @@ static int lc_memory_test(void)
+  * @note          A 档依据：LD_REQUESTS 对应 SSP FIFO 的 bit10、bit11，置位允许收发请求，清零时屏蔽；LC_FIFO 和 LC_TX_THRESHOLD 确定环模式的配置。
+  * @note          阶段 1 装入两条描述符链 → 2 开启请求并检查预填 → 3 复核发布边界
+  */
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+ static int lc_arm_sample(unsigned int first, LC_TRACE *pre, bool *valid)
+ #else
+ static int lc_arm(unsigned int first)
+@@ -765,7 +765,7 @@ static int lc_arm(unsigned int first)
+     do                                              /* 重复观察已装载的环，直到可授权或超时。 */
+     {
+         /* RX 和 TX 必须从同一个首槽开始，完成边界以其前槽表示。 */
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+         ret = lc_stable_sample(first ^ 1u, pre);
+ #else
+         ret = lc_stable_boundary(first ^ 1u);
+@@ -801,7 +801,7 @@ static int lc_arm(unsigned int first)
+             }
+ #endif
+ 
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+             if(valid)
+                 *valid = true;
+ #endif
+@@ -818,7 +818,7 @@ static int lc_arm(unsigned int first)
+     while((uint32_t)(OSAGetTicks() - start) < LD_STOP_TICKS);
+     return -215;                                    /* 发起预填后超过 20 tick，拒绝继续等待。 */
+ }
+-#if P4_R16_LOG_MODE
++#if P4_R16_LOG_MODE || P4_V217_PAIR_TRACE
+ static __attribute__((noinline)) int lc_arm(unsigned int first)
+ {
+     return lc_arm_sample(first, NULL, NULL);
+@@ -2229,11 +2229,11 @@ static int lc_pair_finish(void)
+         lc_blocks += 2;                        /* 双块各消耗一个槽，物理块统计一次增加二。 */
+         ++lc_pairs;                            /* 登记已消费的原双块。 */
+         LC_PAIR_TRACE(false);                  /* 结束跟踪区间，准备重启。 */
+-        #if P4_V217_PAIR_TRACE
+-        if(!sl_delivery.finish && sl_file.https && !sl_delivery.result && spi_https_fixture_valid())
+-            fixture_arm();
+-#endif
++#if P4_V217_PAIR_TRACE
++        ret = fixture_rearm();
++#else
+         ret = lc_arm(lc_slot);                 /* 从保留下来的逻辑首槽按原次序重装。 */
++#endif
+ #if P4_R10_DIAG
+         if(gap_next && !ret)
+             gap503_stamp(sl_delivery.tid, gap_first, GAP_REARM_READY);
+@@ -3319,6 +3319,12 @@ done:
+ #if P4_R10_DIAG
+ #ifdef SPI_LINK_BOOT_SYNC
+     /* UART diagnostics must not delay stopping a moving ring. */
++#if P4_V217_PAIR_TRACE
++    if(ld_owned && !cleanup && ret == -216 && idle_reject && !strcmp(idle_reject, "partial_pair"))
++        fixture_partial_report(&trace);
++    if(fixture_capture)
++        fixture_capture->armed = false;
++#endif
+     if(idle_reject)
+         lc_idle_report(idle_reject, ret, &trace);
+ #endif
+diff --git a/tools/p4_v217/pair_trace.inc b/tools/p4_v217/pair_trace.inc
+index 94f6be9..d8aa2ab 100644
+--- a/tools/p4_v217/pair_trace.inc
++++ b/tools/p4_v217/pair_trace.inc
+@@ -2,7 +2,8 @@
+ extern bool spi_https_fixture_valid(void);
+ static struct fixture_capture {
+     uint32_t tid, slot, tick;
+-    LC_TRACE before, after;
++    LC_TRACE before, prefill, after;
++    unsigned ready_before, ready_after;
+     int result;
+     bool armed, pending;
+     uint8_t tx[2][SWAP_BLOCK_SIZE], rx[2][SWAP_BLOCK_SIZE];
+@@ -14,16 +15,41 @@ static void fixture_copy(uint8_t *dst, const LINK_DMA_BUFFER *b)
+         dst[i] = b->data[i * LC_WIRE_SCALE];
+ }
+ 
+-static void fixture_arm(void)
++/* Called after quiet STOP, immediately before the original rearm. */
++static int fixture_rearm(void)
+ {
++    if(fixture_capture) fixture_capture->armed = false;
++    if(!sl_file.https || sl_delivery.finish || sl_delivery.result || sl_delivery.first ||
++       sl_delivery.len != 277u || sl_delivery.tid != sl_file.tid || !spi_https_fixture_valid())
++        return lc_arm(lc_slot);
+     if(!fixture_capture) fixture_capture = calloc(1, sizeof(*fixture_capture));
+-    if(!fixture_capture || fixture_capture->armed || fixture_capture->pending) return;
++    if(!fixture_capture || fixture_capture->pending) return lc_arm(lc_slot);
+     fixture_capture->tid = sl_delivery.tid;
+     fixture_capture->slot = lc_slot;
+     lc_snapshot(&fixture_capture->before);
+     for(unsigned i = 0; i < 2; ++i)
+         fixture_copy(fixture_capture->tx[i], lc_tx(lc_slot ^ i));
+-    fixture_capture->armed = true;
++    fixture_capture->ready_before = ld_ready_level;
++    /* The existing stable-boundary check writes its second register sample here. */
++    int ret = lc_arm_sample(lc_slot, &fixture_capture->prefill, NULL);
++    fixture_capture->ready_after = ld_ready_level;
++    fixture_capture->armed = !ret;
++    return ret;
++}
++
++/* Called only for the original partial_pair timeout after both channels stopped. */
++static void fixture_partial_report(const LC_TRACE *end)
++{
++    if(!fixture_capture || !fixture_capture->armed || !sl_file.active || !sl_file.https ||
++       fixture_capture->tid != sl_file.tid || fixture_capture->slot != lc_slot)
++        return;
++    um_uart_print("Q217 PARTIAL tid=%u slot=%u first_seen=%u first_done=%u ready=%u/%u\r\n",
++                  fixture_capture->tid, lc_slot, (unsigned)lc_pair_first_seen,
++                  (unsigned)lc_pair_first_done, fixture_capture->ready_before, fixture_capture->ready_after);
++    ld_print_trace("Q217_PREFILL", &fixture_capture->prefill.dma);
++    ld_print_trace("Q217_TIMEOUT", &end->dma);
++    um_uart_print("Q217 NEXT pre_rx=%08X pre_tx=%08X end_rx=%08X end_tx=%08X\r\n",
++                  fixture_capture->prefill.rx_next, fixture_capture->prefill.tx_next, end->rx_next, end->tx_next);
+ }
+ 
+ static __attribute__((noinline)) void fixture_take_pair(const LC_TRACE *trace, int result)

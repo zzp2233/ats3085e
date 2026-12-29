@@ -57,15 +57,21 @@ class Handoff(sim.W52):
         super().__init__(*args)
         # Device.s clears the Thumb bit even for byte-aligned data symbols.
         table = sim.ats.ELFFile(io.BytesIO(args[0].read_bytes())).get_section_by_name('.symtab')
+        # V220 DONE resync adds a fifth flag before wire_status. The sender
+        # requires 8-byte alignment, so it moves by 8 in that profile alone.
+        self.sender_addr = CTX + (104 if b'INIT_RESYNC\0' in args[0].read_bytes() else 96)
         self.u.mem_write(table.get_symbol_by_name('sfile_pair_mode')[0]['st_value'], b'\1')
         self.u.mem_write(CTX + 5, self.table[36:37])  # struct p4_io.ats_tls
         self.first_slot = None
         self.ops = []
+        # Execute swap_ready_consume on both images, including when inlined.
+        self.ready_addr = table.get_symbol_by_name('s_ready_expected')[0]['st_value']
+        self.ready_value = self.u.mem_read(self.ready_addr, 1)[0]
         for name in ('device_get_binding k_heap_free sys_wake_lock sys_wake_unlock '
                      'swap_ready_begin_internal swap_ready_boot_probe swap_ready_end '
                      'spi_acts_spi2_circular_open spi_acts_spi2_circular_close '
                      'sfile_entropy_fill sfile_wait_ready sfile_control sfile_send_body_groups '
-                     'swap_ready_consume spi_acts_spi2_circular_transfer '
+                     'spi_acts_spi2_circular_transfer '
                      'shell_fprintf p4_spi_stack.isra.0').split():
             for sym in table.get_symbol_by_name(name):
                 pc = sym['st_value'] & ~1
@@ -91,6 +97,8 @@ class Handoff(sim.W52):
     def platform(self, u, pc, size, name):
         rc = int(name == 'device_get_binding')
         if name == 'spi_acts_spi2_circular_transfer':
+            self.ready_value ^= int(self.first_slot is None)
+            assert u.mem_read(self.ready_addr, 1)[0] == self.ready_value, 'READY must flip once per pair'
             _, tx, rx, _ = (u.reg_read(r) for r in sim.R)
             frame = bytes(u.mem_read(tx, 512))
             assert struct.unpack_from('<I', frame, 4)[0] == TID
@@ -106,7 +114,7 @@ class Handoff(sim.W52):
                 self.first_slot = None
         elif name == 'sfile_control':
             sender, cmd, offset, _ = (u.reg_read(r) for r in sim.R)
-            assert sender == CTX + 96
+            assert sender == self.sender_addr
             self.ops.append((cmd, offset))
             if cmd == START_HTTP:
                 self.previous = self.board.start_http()

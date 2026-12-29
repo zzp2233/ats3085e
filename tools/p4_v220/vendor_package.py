@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 
 from board_accept import config_values, sdfs_files
@@ -22,6 +23,24 @@ CONFIG_TOOL = Path('C:/Program Files (x86)/Actions/Config Tool/1.32.01/Tools/Mak
 INPUT_SHA = '41852c31d32e34dab979c518154459235a23327e0c83c0af02f60b6a0260f70b'
 XML_SHA = '325f1469073cc7fa51dd0aa2674f7f110ac6a65e88a153c022f43352fd7d1bef'
 OVERRIDE_SHA = 'ad363d63a13234f748b5bbfa1763e4a71cb85acf3444ee192a6049fe1b87cf63'
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    firmware: Path
+    mother_sha: str
+    input_sha: str
+    name: str
+    payloads: dict
+
+
+L40 = Snapshot(FW, FW_SHA, INPUT_SHA, NAME, DIGESTS)
+L42 = Snapshot(ROOT / '.local/t217/l3116diag/_firmware',
+               '3fc2d6d91b69222bb36d7f0da489f693c26bd7bf67fb2d3411b68a6ac1caef04',
+               'a6ac43ece318efb8f6d6b7075643dcde90e31fc3383010a3a931b6c00f6ddacd',
+               'P4_V2_0_V2.0.20_L42_DIAG_ATS3085E_W52_HTTP_POST_KEEP_NOR_KEEP_NVRAM.fw',
+               {**DIGESTS, 0x1000: 'e1dc6c2fb5b77a5ba737555d5e7c9f2f2ec9d1086f7b3a51eb3436b054f803ae',
+                0x24000: '6d3f6a02e79409fc44f2cc4b07932ec0ff532b7d1ef4a59a7281c849de894129'})
 
 # Config Tool ships a 32-bit Python 2.7 DLL without a python.exe. All paths
 # supplied to this child are local build inputs. It has no transport object.
@@ -80,10 +99,12 @@ class OfflinePlan(Upgrade.Production):
         if key != 'PRODUCT_CONFIG' or Upgrade.Production.AdfuScriptParse(self, key) is not None:
             raise ValueError('production plan unavailable')
         rows = []
+        write_sizes = {}
         for command in self.adfu_cmd_list:
             row = list(command)
             if row[0] == 'swrite':
                 address = int(row[1], 0)
+                write_sizes[str(address)] = len(row[3])
                 if address == 0x1db000:
                     with open(tag + '.sdfs', 'wb') as stream:
                         stream.write(row[3])
@@ -93,7 +114,7 @@ class OfflinePlan(Upgrade.Production):
             rows.append(row)
         flags = [bool(self.keep_user_data), bool(self.keep_factory_data), bool(self.erase_entire_storage)]
         with open(tag + '.json', 'w') as stream:
-            json.dump(dict(flags=flags, commands=rows), stream)
+            json.dump(dict(flags=flags, commands=rows, write_sizes=write_sizes), stream)
         raise Evaluated()
 
 for tag in ('mother', 'candidate'):
@@ -110,9 +131,9 @@ for tag in ('mother', 'candidate'):
 """
 
 
-def verify_package(mother, candidate, work):
+def verify_package(mother, candidate, work, snapshot=L40):
     original, rebuilt = members(mother), members(candidate)
-    require(digest(mother) == FW_SHA and list(original) == list(rebuilt) and
+    require(digest(mother) == snapshot.mother_sha and list(original) == list(rebuilt) and
             {k for k in original if original[k] != rebuilt[k]} == {b'upgrade.fw'}, 'unexpected ATF delta')
     for name, group in [('mother', original), ('candidate', rebuilt)]:
         (work/(name+'.fw')).write_bytes(group[b'upgrade.fw'])
@@ -130,21 +151,22 @@ def verify_package(mother, candidate, work):
     expected = [row.copy() for row in old['commands'] if row != omit]
     for row in expected:
         if row[0] == 'swrite' and int(row[1], 0) == 0x1db000:
-            row[3] = DIGESTS[0x1db000]
+            row[3] = snapshot.payloads[0x1db000]
     require(new['commands'] == expected, 'unexpected production command or payload delta')
     writes = [r for r in new['commands'] if r[0] == 'swrite']
-    frozen = dict(DIGESTS)
+    frozen = dict(snapshot.payloads)
     require(frozen[0x400000] == hashlib.sha256(rebuilt[b'fonts.bin']).hexdigest(), 'font data mismatch')
     frozen[0x400000] = hashlib.sha256(b'').hexdigest()
     require(len(writes) == len(frozen) and {int(r[1], 0): r[3] for r in writes} == frozen,
-            'rebuild differs from the installed L40 write payloads')
+            'production write payload differs from the selected snapshot')
     old_files, new_files = [sdfs_files((work/(tag+'.sdfs')).read_bytes()) for tag in ('mother', 'candidate')]
-    require(old_files == sdfs_files((FW/'ota_firmware/sdfs.bin').read_bytes()) and
+    require(old_files == sdfs_files((snapshot.firmware/'ota_firmware/sdfs.bin').read_bytes()) and
             len(old_files) == 9 and old_files.keys() == new_files.keys() and
             {k for k in old_files if old_files[k] != new_files[k]} == {b'usrcfg.bin'}, 'SDFS member delta')
     require(not config_values(old_files[b'usrcfg.bin']) and
             config_values(new_files[b'usrcfg.bin']) == {(3, 0): 1} and
             hashlib.sha256(new_files[b'usrcfg.bin']).hexdigest() == OVERRIDE_SHA, 'SDFS override differs')
+    return new
 
 
 def input_hash(directory):
@@ -155,14 +177,15 @@ def input_hash(directory):
     return result.hexdigest()
 
 
-def build(output, work):
-    mother, = FW.glob('*.fw')
-    require(digest(mother) == FW_SHA and digest(FW/'firmware.xml') == XML_SHA, 'L40 mother or XML differs')
+def build(output, work, snapshot=L40):
+    firmware = snapshot.firmware
+    mother, = firmware.glob('*.fw')
+    require(digest(mother) == snapshot.mother_sha and digest(firmware/'firmware.xml') == XML_SHA, 'mother or XML differs')
     original = members(mother)
     files = work/'bin_orig'
-    shutil.copytree(FW/'bin_orig', files)
-    shutil.copyfile(FW/'firmware.xml', work/'firmware.xml')
-    require(input_hash(files) == INPUT_SHA, 'L40 maker input tree differs')
+    shutil.copytree(firmware/'bin_orig', files)
+    shutil.copyfile(firmware/'firmware.xml', work/'firmware.xml')
+    require(input_hash(files) == snapshot.input_sha, 'maker input tree differs')
     maker = SDK/'utils/windows/maker.exe'
     require(digest(maker) == 'c2a1a6fc7f1c8af8b97335a4db0c1c85b4bb1335fa7c2062ff17725f6080d5d1' and
             digest(CONFIG_TOOL) == '40e1dbabb041799b12e5b63071cf10d917b49b2eaa1f992a7e66bc319279f6f2',
@@ -188,7 +211,7 @@ def build(output, work):
     run = subprocess.run([str(maker), '-c', str(files/'fw_maker.cfg'), '-o', str(inner), '-mf'],
                          cwd=files, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     require(inner.is_file() and b'Complete making,file at:' in run.stdout, f'maker failed ({run.returncode})')
-    packed = work/NAME
+    packed = work/snapshot.name
     inputs = []
     for name, data in original.items():
         member = files/name.decode('ascii')
@@ -201,7 +224,7 @@ def build(output, work):
     # The native preprocessor discovers optional resources in its working directory.
     evaluation = work/'evaluation'
     evaluation.mkdir()
-    verify_package(mother, packed, evaluation)
+    verify_package(mother, packed, evaluation, snapshot)
     # The Windows rename publishes a complete file and refuses an existing target.
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as file:
         pending = Path(file.name)
@@ -216,9 +239,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path, help='new output file, or existing .fw with --verify')
     parser.add_argument('--verify', action='store_true', help='independently evaluate an existing package')
+    parser.add_argument('--l42', action='store_true', help='use the frozen L31_16 diagnostic inputs')
     parser.add_argument('--archived', action='store_true', help='also require the exact L40 delivery SHA-256')
     args = parser.parse_args()
-    if args.archived and not args.verify:
+    snapshot = L42 if args.l42 else L40
+    if args.archived and (not args.verify or args.l42):
         parser.error('--archived is an additional check for --verify')
     if not args.verify and args.package.exists():
         parser.error('output file already exists')
@@ -226,11 +251,12 @@ if __name__ == '__main__':
         require(digest(args.package) == PACKAGE_SHA, 'package differs from the exact L40 delivery')
     with tempfile.TemporaryDirectory() as folder:
         if args.verify:
-            mother, = FW.glob('*.fw')
-            verify_package(mother, args.package, Path(folder))
+            mother, = snapshot.firmware.glob('*.fw')
+            verify_package(mother, args.package, Path(folder), snapshot)
         else:
-            build(args.package, Path(folder))
+            build(args.package, Path(folder), snapshot)
         actual = digest(args.package)
         print(f'SHA-256 {actual}  {args.package.name}')
-        print(f'Archived L40 bytes match: {actual == PACKAGE_SHA}')
-        print('Production erase/write plan, nine payloads and SDFS settings match L40.')
+        if not args.l42:
+            print(f'Archived L40 bytes match: {actual == PACKAGE_SHA}')
+        print('Production erase/write plan, nine payloads and SDFS settings match the selected snapshot.')

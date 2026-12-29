@@ -11,6 +11,7 @@ from capture import Capture
 
 HANDOVER = ARC.parent/'V2.0.18/HANDOVER_TO_V220.md'
 PRIVATE = ARC/'tmp/private'
+JOURNAL_LIMIT = 32 * 1024
 
 
 def page(cap, address):
@@ -108,7 +109,9 @@ def journal(cap):
             break
     require(len(matches) == 1, 'missing or ambiguous journal')
     cluster, size = matches[0]
-    require(0 < size <= 8192, 'unexpected L40 journal size')
+    # The protected series crossed 8 KiB at L67. Keep a bounded read and
+    # retain the geometry, chain and dual-FAT validation below.
+    require(0 < size <= JOURNAL_LIMIT, 'unexpected recovery journal size')
     result = bytearray()
     seen = set()
     while len(result) < size:
