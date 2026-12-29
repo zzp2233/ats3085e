@@ -21,7 +21,7 @@ def stats(values):
                 p95=quantiles(values, n=20, method='inclusive')[18], max=max(values))
 
 
-def scope(folder):
+def scope(folder, *, rates_mhz=(4, 8), require_cycles=True):
     meta, = folder.rglob('capture.json')
     cfg = json.loads(meta.read_text(encoding='utf-8-sig'))
     if cfg['status'] != 'complete' or cfg.get('actualStopMode') != 'natural':
@@ -51,8 +51,8 @@ def scope(folder):
         if bin(rises).count('1') != 4096 or bin(falls).count('1') != 4096:
             raise ValueError(f'invalid 512-byte window at {at}')
         hz = rate*4095/(rises.bit_length()-(rises & -rises).bit_length())
-        mhz = round(hz/1e6)
-        if mhz not in (4, 8) or abs(hz-mhz*1e6) > 20000:
+        mhz = min(rates_mhz, key=lambda rate: abs(hz-rate*1e6))
+        if abs(hz-mhz*1e6) > 20000:
             raise ValueError(f'unexpected clock {hz:g} Hz at {at}')
         frame = (start, at, mhz)
         if not frames or bisect_left(ready, start) != bisect_left(ready, frames[-1][1]):
@@ -91,7 +91,7 @@ def scope(folder):
                       ready_to_ack1=after[0], ready_to_ack2=after[1], ready_to_data=after[2])
         rows.append(dict(start_us=flat[0][0]*1e6/rate,
                          **{key: value*1e6/rate for key, value in values.items()}))
-    if len(rows) < 2:
+    if require_cycles and len(rows) < 2:
         raise ValueError(f'insufficient full 8 MHz DATA/ACK cycles in {meta}')
     return dict(meta=str(meta.relative_to(ROOT)) if meta.is_relative_to(ROOT) else str(meta),
                 inputs_sha256={path.name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -99,7 +99,7 @@ def scope(folder):
                 samples=n, frequency_hz=rate, frames=dict(Counter(str(f[2]) for f in frames)),
                 grants=dict(Counter(f'{mhz}MHz_{count}' for mhz, count in map(geometry, groups))),
                 cycles=len(rows), timing_us={key: stats([row[key] for row in rows])
-                                              for key in rows[0] if key != 'start_us'}, rows=rows)
+                                              for key in rows[0] if key != 'start_us'} if rows else {}, rows=rows)
 
 
 def historical():

@@ -12,9 +12,11 @@ class Upload(compact.Upload):
         self.early = self.writes = self.aes = self.captured = 0
         self.staging = False
         super().begin()
-        for name in ('p4_tls_preseal219', 'capture219'):
-            pc = self.s[name]
-            self.u.hook_add(b.ats.UC_HOOK_CODE, self.observe, name, begin=pc, end=pc)
+        if not getattr(self, 'overlap_hooks', False):
+            for name in ('p4_tls_preseal219', 'capture219'):
+                pc = self.s[name]
+                self.u.hook_add(b.ats.UC_HOOK_CODE, self.observe, name, begin=pc, end=pc)
+            self.overlap_hooks = True
 
     def observe(self, cpu, pc, size, name):
         if name == 'capture219':

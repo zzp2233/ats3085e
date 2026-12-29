@@ -52,9 +52,10 @@ class Upload(live.Upload):
     def begin(self):
         self.compact = self.long = 0
         super().begin()
-        if 'compact219' in self.board.sym:
+        if 'compact219' in self.board.sym and not getattr(self, 'compact_hook', False):
             pc = self.board.sym['compact219'] & ~1
             self.board.cpu.hook_add(v.unicorn.UC_HOOK_CODE, self.snapshot, begin=pc, end=pc)
+            self.compact_hook = True
 
     def snapshot(self, cpu, addr, size, arg):
         self.original = bytes(cpu.mem_read(cpu.reg_read(v.R), 1024))

@@ -22,7 +22,9 @@ FLAGS = ['V216=ON', 'ATS_TLS=OFF', 'W52_TRIM=OFF', 'READER=OFF', 'R15_TRIM=ON',
 def compile_profile(out, profile, *, measure_v218=False, recovery=False,
                     compare_v219=False, coalesce_v219=False, drain_fetch_v219=False,
                     arm_fetch_v219=False, dvfs_v219=False, ring_v219=False, memory_v219=False,
-                    ring_live_v219=False, ring_model_v219=False, compact_v219=False, overlap_v219=False):
+                    ring_live_v219=False, ring_model_v219=False, compact_v219=False, overlap_v219=False, credit_poll_v227=False):
+    if credit_poll_v227 and not (ring_model_v219 and overlap_v219):
+        raise ValueError("V227 credit poll requires the keyless V219 overlap model")
     if overlap_v219 and not compact_v219:
         raise ValueError('overlap requires compact ring')
     negotiated = ring_live_v219 or ring_model_v219
@@ -101,6 +103,8 @@ def compile_profile(out, profile, *, measure_v218=False, recovery=False,
             args.append('-DP4_V219_RING=ON')
         if overlap_v219:
             args.append('-DP4_V219_OVERLAP=ON')
+        if credit_poll_v227:
+            args.append('-DP4_V227_CREDIT_POLL=ON')
         if compact_v219:
             args.append('-DP4_V219_COMPACT=ON')
         if ring_live_v219:
