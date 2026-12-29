@@ -1,5 +1,6 @@
 """V217 offline release checks. Never opens a serial port or a network socket."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -16,12 +17,15 @@ ARCHIVE = Path('artifacts/board_test/V2/P4_V2_0/V2.0.17')
 OUT = ROOT/ARCHIVE/'real'
 BUILD = ROOT/'.local/t217/rc/w52'
 PEER = UMA/'.local/v217/live'
+AUDIO = ROOT/'.local/p4_large_20261203/p4large35.m4a'
+ID = '20261228172107'
 TAG = 'P4_V2_0_V2.0.17_DIAG_'
 FW = OUT/(TAG+'ATS3085E_W52_LIVE_KEEP_NOR.fw')
 ZIP = UMA/ARCHIVE/'live'/(TAG+'UMA503_R10_LIVE_APP_ONLY.zip')
 CERT = ROOT/'artifacts/p3_sheca_20261123'
 HOST = 'life-card-prod.eos-chongqing-1.cmecloud.cn'
 sys.path[:0] = [str(ROOT/'.local/epd_testlib'), str(HERE.parent/'p4_v207'), str(HERE.parent)]
+from p4_prepare_recording import manifest
 from p4_v214.packages import validate, verify_atf
 from verify import package, commands, APP, BOARD, ELFFile
 
@@ -32,6 +36,38 @@ def digest(f):
 
 def report(f):
     print(digest(f), f.stat().st_size, f)
+
+
+def recording():
+    assert digest(AUDIO) == '60312131e2e89128a77e03aa2b19e2a3f6f4144fe48be57a3320304595de2631'
+    dst = OUT/'p4217.jsn'
+    data = manifest(AUDIO, ID, 181376, '2026-12-03T09:56:11Z', 4096)
+    assert data['fileSize'] == 3393986
+    for name in [AUDIO.with_suffix('.jsn'), *(OUT.parents[1]/'V2.0.5').glob('p4201?.jsn')]:
+        old = json.loads(name.read_bytes())
+        assert old['localFileId'] != ID and dict(old, localFileId=ID) == data
+    paths = subprocess.check_output(['rg','--files','-0','--hidden','--no-ignore',
+                                     '-g','!.git','--iglob','*.jsn','--iglob','*.json'],cwd=ROOT)
+    ids, seen, hits = set(), 0, 0
+    for row in paths.decode('utf8').split('\0'):
+        if not row or ROOT/row == dst:
+            continue
+        seen += 1
+        buf = (ROOT/row).read_bytes().replace(b'\x00', b'')
+        found = re.findall(rb'"localFileId"\s*:\s*"?([0-9]{14})', buf)
+        if found:
+            hits += 1
+            ids.update(found)
+        assert ID.encode() not in buf
+    assert hits and ID.encode() not in ids
+    print('PASS history',seen,'json/jsn files',hits,'with ID',len(ids),'distinct IDs')
+    if not dst.exists():
+        with dst.open('x', encoding='ascii') as f:
+            f.write(json.dumps(data,separators=(',',':'))+'\n')
+    assert json.loads(dst.read_bytes()) == data
+    print('PASS new localFileId',ID)
+    report(dst)
+    report(AUDIO)
 
 
 def trust():
@@ -125,4 +161,4 @@ def release():
 if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Assertions required')
-    {'trust':trust,'build':build,'audit':audit,'pack':pack,'release':release}[sys.argv[1]]()
+    {'recording':recording,'trust':trust,'build':build,'audit':audit,'pack':pack,'release':release}[sys.argv[1]]()

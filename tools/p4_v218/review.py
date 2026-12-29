@@ -76,7 +76,7 @@ def measure(r):
     return windows
 
 
-def review(stream):
+def review(stream, first_pen=32):
     reader = csv.DictReader(stream, strict=True)
     require(reader.fieldnames == FIELDS, "missing, extra or reordered columns")
     rows, versions, ids = [], {}, set()
@@ -97,7 +97,7 @@ def review(stream):
                     require(rows[0][key] == r[key], key + " changed")
             windows = measure(r)
             if r["source"] == "LIVE":
-                require(ORDER.startswith(order) and r["test_id"] == f"V218-L{31+i}", "registration")
+                require(ORDER.startswith(order) and r["test_id"] == f"V218-L{first_pen+i-1}", "registration")
                 require(r["sha256"] == LIVE_SHA and r["input_B"] == "3393986", "recording")
             rows.append(dict(r, **windows))
         except ValueError as exc:
@@ -137,10 +137,12 @@ def report(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
+    parser.add_argument("--first-pen", type=int, default=32,
+                        help="first number of a separately registered eight-run series")
     args = parser.parse_args()
     try:
         with args.csv.open(encoding="utf-8-sig", newline="") as f:
-            return report(review(f))
+            return report(review(f, args.first_pen))
     except (OSError, ValueError, csv.Error) as exc:
         parser.error(str(exc))
 

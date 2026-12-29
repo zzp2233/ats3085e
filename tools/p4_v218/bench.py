@@ -49,14 +49,15 @@ def eject(cap):
     # p4local reads, hashes and transfers the entire file before any live command.
 
 
-def gate(cap, version, out, uart_fw):
+def gate(cap, version, out, uart_fw, *, media_check=None):
+    release = media_check or eject
     def note(message):
         print(message, flush=True)
         print(datetime.now().isoformat(timespec='milliseconds'), message, file=out, flush=True)
     check(flash503.usb_state(LOCATION) == 'normal', 'native USB state')
     cap.at(b'AT+CGMM', rb'^UMA503-V7$')
     if prep.bench.actions_usb_devices(prep.LOCATION):
-        eject(cap)
+        release(cap)
     # Bound the round-trip time of immediate shell replies on the original board.
     latencies = []
     for _ in range(6):
@@ -75,8 +76,9 @@ def gate(cap, version, out, uart_fw):
             break
         except RuntimeError:
             time.sleep(.25)
-    eject(cap)
-    note('COM4 boot '+version+'; pinned NOR 32/32 hash matches verified backup')
+    release(cap)
+    note('COM4 boot '+version+('; pinned NOR verified with recovery journal'
+                               if media_check else '; pinned NOR 32/32 hash matches verified backup'))
     idx = len(cap.lines)
     cap.send(5, b'AT+CFUN=1,1')
     for expr in (b'P4R10 RX precheck=32', b'SPI DMA READY', b'SPI BOOT SYNC V2 ready'):

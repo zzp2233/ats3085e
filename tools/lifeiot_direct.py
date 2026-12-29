@@ -27,6 +27,7 @@ ORIGIN = "https://lifeiot.cmaiot.cn:8081"
 HOST, PORT = "lifeiot.cmaiot.cn", 8081
 INIT_PATH = "/voice-card/device/v1/oss/audio-sync/multipart/init"
 COMPLETE_PATH = "/voice-card/device/v1/oss/audio-sync/multipart/complete"
+PARTS_PATH = "/voice-card/device/v1/oss/audio-sync/multipart/parts"
 PART_SIZE = 4 * 1024 * 1024
 MAX_RESPONSE = 16384
 
@@ -46,14 +47,15 @@ def signing_key(secret_file=None, reference_project=None):
     return key.encode("utf-8")
 
 
-def signed_headers(imei, key, body, timestamp=None, nonce=None, path=INIT_PATH):
+def signed_headers(imei, key, body, timestamp=None, nonce=None, path=INIT_PATH, *, method="POST"):
     if not re.fullmatch(r"[0-9]{15}", imei) or not key:
         raise ValueError("invalid device identity or signing key")
     timestamp = str(timestamp if timestamp is not None else time.time_ns() // 1_000_000)
     nonce = nonce or secrets.token_hex(12)
-    if path not in (INIT_PATH, COMPLETE_PATH):
+    if not ((method == "POST" and path in (INIT_PATH, COMPLETE_PATH)) or
+            (method == "GET" and path == PARTS_PATH and body == b"")):
         raise ValueError("unsupported signing path")
-    canonical = "\n".join(("POST", path, imei, timestamp, nonce, hashlib.sha256(body).hexdigest()))
+    canonical = "\n".join((method, path, imei, timestamp, nonce, hashlib.sha256(body).hexdigest()))
     return {
         "Content-Type": "application/json",
         "X-Device-Imei": imei,
@@ -102,6 +104,23 @@ def tls_context(ca_file=None):
     context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.set_ciphers("ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256")
     return context
+
+
+def query_parts(imei, key, local_id, ca_file=None):
+    """Read current progress without creating a session or following redirects."""
+    if not re.fullmatch(r"[0-9]{14}", local_id):
+        raise ValueError("invalid recording ID")
+    headers = signed_headers(imei, key, b"", path=PARTS_PATH, method="GET")
+    conn = http.client.HTTPSConnection(HOST, PORT, context=tls_context(ca_file), timeout=15)
+    try:
+        conn.request("GET", PARTS_PATH + "?localFileId=" + local_id, headers=headers)
+        response = conn.getresponse()
+        data = response.read(MAX_RESPONSE + 1)
+        if response.status != 200 or len(data) > MAX_RESPONSE:
+            raise ValueError("invalid parts response")
+        return json.loads(data)
+    finally:
+        conn.close()
 
 
 def request_init(imei, key, payload, ca_file=None):

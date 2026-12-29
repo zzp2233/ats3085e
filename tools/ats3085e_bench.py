@@ -96,6 +96,37 @@ def read_until(port, pattern, deadline, log):
 
 
 def actions_usb_devices(location):
+    # The local Configuration Manager exposes the same present device instances
+    # and location-path property even on benches without WMI query access.
+    import ctypes as c
+    from ctypes import wintypes as w
+    cm = c.WinDLL('cfgmgr32')
+    size = w.ULONG()
+    flags = 0x101  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+    for _ in range(3):
+        rc = cm.CM_Get_Device_ID_List_SizeW(c.byref(size), 'USB', flags)
+        if rc:
+            break
+        ids = c.create_unicode_buffer(max(size.value, 1))
+        rc = cm.CM_Get_Device_ID_ListW('USB', ids, len(ids), flags)
+        if rc != 0x1a:  # CR_BUFFER_SMALL during enumeration
+            break
+    if not rc:
+        devices = {s.upper() for s in ids[:].split('\0') if s.upper().startswith(r'USB\VID_10D6&PID_')}
+        if not location:
+            return devices
+        matched = set()
+        for dev in devices:
+            node, typ = w.DWORD(), w.ULONG()
+            buf = c.create_unicode_buffer(4096)
+            size = w.ULONG(c.sizeof(buf))
+            if cm.CM_Locate_DevNodeW(c.byref(node), dev, 0) or cm.CM_Get_DevNode_Registry_PropertyW(
+                    node, 0x24, c.byref(typ), buf, c.byref(size), 0) or typ.value != 7:
+                break
+            if location.upper() in buf[:size.value // 2].upper().split('\0'):
+                matched.add(dev)
+        else:
+            return matched
     result = subprocess.run(
         [shutil.which('pwsh.exe') or 'powershell.exe', '-NoProfile', '-NonInteractive',
          '-Command', ACTION_USB_QUERY],
@@ -168,6 +199,10 @@ def enter_adfu(args, port, log):
             raise RuntimeError('Actions USB mass storage is present at the specified port. Safely eject it first.')
         eject_mass_storage(mounted[0])
         before = actions_usb_devices(args.usb_location)
+        deadline = time.monotonic() + 5
+        while mounted[0] in before and time.monotonic() < deadline:
+            time.sleep(.15)
+            before = actions_usb_devices(args.usb_location)
         if any(device.startswith(MASS_STORAGE_USB_PREFIX) for device in before):
             raise RuntimeError('Actions USB mass storage is still present after safe eject')
 

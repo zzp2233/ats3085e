@@ -18,6 +18,29 @@ import lifeiot_direct as direct
 
 
 class DirectTests(unittest.TestCase):
+    def test_read_parts_is_a_bodyless_get(self):
+        with patch.object(direct.http.client, 'HTTPSConnection') as connect:
+            conn = connect.return_value
+            response = conn.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"status":"00000"}'
+            device = '1' * 15
+            self.assertEqual(direct.query_parts(device, b'test', '2'*14)['status'], '00000')
+            conn.request.assert_called_once()
+            args, kwargs = conn.request.call_args
+            self.assertEqual(args, ('GET', direct.PARTS_PATH + '?localFileId=' + '2'*14))
+            h = kwargs['headers']
+            expected = direct.signed_headers(device, b'test', b'', h['X-Device-Timestamp'],
+                                             h['X-Device-Nonce'], direct.PARTS_PATH, method='GET')
+            self.assertEqual(h, expected)
+            conn.close.assert_called_once()
+            with self.assertRaises(ValueError):
+                direct.query_parts(device, b'test', '2'*14+'&x=1')
+            with self.assertRaises(ValueError):
+                direct.signed_headers(device, b'test', b'', path=direct.INIT_PATH, method='GET')
+            with self.assertRaises(ValueError):
+                direct.signed_headers(device, b'test', b'x', path=direct.PARTS_PATH, method='GET')
+
     def ready(self):
         return dict(syncStatus='SYNCING', syncSessionId='test-session', multipartUploadId='test-upload',
                     uploadedBytes=48001, contiguousUploadedBytes=48001, pendingParts=[])
