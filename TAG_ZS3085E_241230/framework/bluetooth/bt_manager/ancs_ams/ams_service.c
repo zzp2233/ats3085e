@@ -515,13 +515,6 @@ int config_ams_entity_update_notifications(struct bt_conn *conn,bool enable)
 	return err;
 }
 
-/* shell command start */
-static int cmd_write_remote_cmd(const struct shell *shell,
-	size_t argc, char **argv)
-{
-    return ams_write_remote_command(atoi(argv[1]));
-}
-
 extern void ams_service_data_init(void)
 {
     ams_read_pending_flag = 0;
@@ -529,6 +522,14 @@ extern void ams_service_data_init(void)
     ams_gatt_subscribe_entity_update = 0;
     ams_gatt_subscribe_entity_init = 0;
     ams_gatt_subscribe_remote_cmd = 0;
+}
+
+#ifdef CONFIG_BT_AMS_SHELL
+/* shell command start */
+static int cmd_write_remote_cmd(const struct shell *shell,
+	size_t argc, char **argv)
+{
+    return ams_write_remote_command(atoi(argv[1]));
 }
 
 static int cmd_write_entity_update(const struct shell *shell,
@@ -567,3 +568,4 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_amp,
 
 SHELL_CMD_REGISTER(amp, &sub_amp, "amp commands", NULL);
 /* shell command end */
+#endif /* CONFIG_BT_AMS_SHELL */

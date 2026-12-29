@@ -84,6 +84,11 @@ option(P4_READER "P4 FILE10 reader with clock refresh disabled" OFF)
 option(P4_R14_DIAG "Enable R14 comparison commands and scheduler tracing" OFF)
 option(P4_W52_TRIM "Keep W52 board policy without watch sensors" OFF)
 option(P4_R15_TRIM "Remove watch sensors on the P4 reader" OFF)
+option(P4_V222_RESTRICT_SHELL "Limit the W52 app and panel commands for product integration" OFF)
+if(P4_V222_RESTRICT_SHELL AND (NOT P4_V217 OR NOT P4_V220_RECOVERY OR P4_V217_QUIET_TRACE
+    OR P4_V218_MEASURE OR P4_V219_COMPARE))
+  message(FATAL_ERROR "V222 requires guarded W52 uploads without trace or measurement")
+endif()
 if(P4_R14_DIAG)
   set(P4_READER ON)
   set(P4_LOCAL_FAULT_TEST ON)
@@ -183,6 +188,9 @@ endif()
 if(P4_R15_TRIM OR P4_W52_TRIM)
   list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/p4_watch_sensors_off.conf")
 endif()
+if(P4_V222_RESTRICT_SHELL)
+  list(APPEND OVERLAY_CONFIG "${CMAKE_CURRENT_LIST_DIR}/../../../tools/p4_v222/shell_stack.conf")
+endif()
 
 # 沿 ZEPHYR_BASE 查找当前 SDK 的构建规则，Zephyr 在配置阶段提供 app 目标。
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
@@ -259,6 +267,13 @@ target_link_libraries(app INTERFACE ${CMAKE_CURRENT_LIST_DIR}/prebuild/bt_produc
 
 # 下一层根据 Kconfig 值选择应用子目录，主应用代码位于 src/main。
 if(P4_READER)
+  if(P4_V222_RESTRICT_SHELL)
+    if(CONFIG_SHELL_STACK_SIZE LESS 4096 OR NOT CONFIG_STACK_SENTINEL
+        OR NOT CONFIG_INIT_STACKS OR NOT CONFIG_THREAD_STACK_INFO)
+      message(FATAL_ERROR "V222 requires the enlarged Shell stack and stack monitoring")
+    endif()
+    target_compile_definitions(app PRIVATE P4_V222_RESTRICT_SHELL=1)
+  endif()
   # The SPI entropy adapter and the SoC TRNG driver must share the SHA mutex.
   if(P4_V217_QUIET_TRACE)
     zephyr_compile_definitions(P4_V217_QUIET_TRACE=1)

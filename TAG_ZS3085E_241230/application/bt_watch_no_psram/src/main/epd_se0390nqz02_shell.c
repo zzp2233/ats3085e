@@ -102,6 +102,7 @@ static int cmd_sleep(const struct shell *shell, size_t argc, char **argv)
     return submit(shell, EPD_SLEEP);    /* 上报 EPD_SLEEP 的接纳结果；worker 确认 BUSY# 空闲后发送深睡命令。 */
 }
 
+#ifndef P4_V222_RESTRICT_SHELL
 /**
  * @brief          实现 epd show <图案>，按名称查找显示请求并提交。
  * @param   shell  [输入] 当前 UART Shell 实例。
@@ -135,6 +136,7 @@ static int cmd_show(const struct shell *shell, size_t argc, char **argv)
     shell_error(shell, "Use white, black, border, checker, moon, cat or train");    /* 图案未命中时显示支持的名称，帮助用户纠正参数。 */
     return -EINVAL;                                                                 /* 报告无效图案，本次未向 worker 提交。 */
 }
+#endif
 
 /**
  * @brief          实现 epd reader open，将 NOR 文件路径提交给 worker。
@@ -198,6 +200,7 @@ static int cmd_reader_step(const struct shell *shell, size_t argc, char **argv)
     return submit(shell, !strcmp(argv[0], "next") ? EPD_BOOK_NEXT : EPD_BOOK_PREV);    /* next 选择下一页；共享入口的另一合法表项 prev 选择上一页。 */
 }
 
+#ifndef P4_V222_RESTRICT_SHELL
 /**
  * @brief          实现 epd reader frames，选择后续 DU 对照所送的帧数。
  * @param   shell  [输入] 当前 Shell 实例。
@@ -223,6 +226,7 @@ static int cmd_reader_frames(const struct shell *shell, size_t argc, char **argv
     shell_error(shell, "Use single or dual");     /* 显示两个接受的模式，供调用方纠正。 */
     return -EINVAL;                               /* 无效帧数参数不入队，保留先前偏好。 */
 }
+#endif
 
 /**
  * @brief          打印文件、最后成功页、波形和面板计时的同一快照。
@@ -264,9 +268,11 @@ SHELL_STATIC_SUBCMD_SET_CREATE(reader_commands,
     SHELL_CMD_ARG(close, NULL, "Close book and retain displayed image", cmd_reader_step, 1, 0),                 /* close 无位置参数，交由共用入口关闭文件。 */
     SHELL_CMD_ARG(mode, NULL, "Select gc or du for subsequent turns", cmd_reader_mode, 2, 0),                   /* mode 需要一个波形名称。 */
 
+#ifndef P4_V222_RESTRICT_SHELL
     /* frames 要求一个帧数模式名，由 cmd_reader_frames() 校验并提交。 */
     SHELL_CMD_ARG(frames, NULL, "DU comparison: single (vendor) or dual (previous + target)",
                   cmd_reader_frames, 2, 0),
+#endif
     SHELL_CMD_ARG(status, NULL, "Report book, page, waveform and timings", cmd_reader_status, 1, 0),            /* status 无额外参数，只读两份快照。 */
     SHELL_SUBCMD_SET_END                                                                                        /* reader 子命令表结束标记。 */
 );
@@ -287,7 +293,9 @@ static int cmd_flow(const struct shell *shell, size_t argc, char **argv)
         {"return", EPD_FLOW_RETURN}, {"cover", EPD_FLOW_COVER},
         {"mark", EPD_FLOW_MARK},
         {"find", EPD_FLOW_FIND}, {"hit", EPD_FLOW_HIT},
+#ifndef P4_V222_RESTRICT_SHELL
         {"stats", EPD_FLOW_STATS}, {"fault", EPD_FLOW_FAULT},
+#endif
     };
     for (unsigned i = 0; i < ARRAY_SIZE(commands); ++i)
         if (!strcmp(argv[0], commands[i].name))
@@ -311,8 +319,10 @@ SHELL_STATIC_SUBCMD_SET_CREATE(flow_commands,
     SHELL_CMD_ARG(cover, NULL, "Open the EPUB cover", cmd_flow, 1, 0),
     SHELL_CMD_ARG(find, NULL, "Find literal or hex:UTF8 (up to 40 bytes)", cmd_flow, 1, 1),    /* find 可选一个字面词或 hex: 字节参数。 */
     SHELL_CMD_ARG(hit, NULL, "Show stored hit (1-based)", cmd_flow, 2, 0),    /* hit 需要一个 1 基命中编号。 */
+#ifndef P4_V222_RESTRICT_SHELL
     SHELL_CMD_ARG(stats, NULL, "Reader caches, file pool and free NOR", cmd_flow, 1, 0),    /* stats 无额外参数，打印资源诊断。 */
     SHELL_CMD_ARG(fault, NULL, "Test bad|glyph|space|handles|read in EPD8", cmd_flow, 2, 0),    /* fault 需要一个夹具名称。 */
+#endif
     SHELL_SUBCMD_SET_END    /* 标记长 TXT 子命令表结束。 */
 );
 
@@ -334,7 +344,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(ui_commands,
     SHELL_SUBCMD_SET_END
 );
 
-#ifdef CONFIG_EPD_SPI3
+#if defined(CONFIG_EPD_SPI3) && !defined(P4_V222_RESTRICT_SHELL)
 static int cmd_wire(const struct shell *shell, size_t argc, char **argv)
 {
     if (!strcmp(argv[0], "probe")) return submit(shell, EPD_PROBE);
@@ -365,7 +375,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(epd_commands,
     SHELL_CMD_ARG(pages, NULL, "Multi-page /NOR:/CM33538.PDF page budget_B", cmd_pdf, 4, 0),
     SHELL_CMD_ARG(pdf, NULL, "PDF /NOR:/FILE.PDF page x0 y0 x1 y1 budget_B", cmd_pdf, 8, 0),
 #endif
-#ifdef CONFIG_EPD_SPI3
+#if defined(CONFIG_EPD_SPI3) && !defined(P4_V222_RESTRICT_SHELL)
     SHELL_CMD_ARG(probe, NULL, "Panel disconnected: transmit 96 3c a5 01", cmd_wire, 1, 0),
     SHELL_CMD_ARG(wireframe, NULL, "Panel disconnected: transmit one controller frame", cmd_wire, 1, 0),
     SHELL_CMD_ARG(failnext, NULL, "Inject a timeout in the next frame transaction", cmd_wire, 1, 0),
@@ -375,12 +385,14 @@ SHELL_STATIC_SUBCMD_SET_CREATE(epd_commands,
     SHELL_CMD(reader, &reader_commands, "Read paged monochrome books", NULL),                                   /* reader 由子表分派，无独立处理函数。 */
     SHELL_CMD_ARG(status, NULL, "Report operation and last result", cmd_status, 1, 0),                          /* epd status 只读面板状态，无额外参数。 */
     SHELL_CMD_ARG(init, NULL, "Reset and initialize the panel", cmd_init, 1, 0),                                /* epd init 请求复位初始化，无额外参数。 */
+#ifndef P4_V222_RESTRICT_SHELL
 #ifdef CONFIG_EPD_SE0368NQW52_PREVIEW
     SHELL_CMD_ARG(show, NULL, "Preview CRC only: white|black|border|checker", cmd_show, 2, 0),
 #elif defined(CONFIG_EPD_SE0368NQW52)
     SHELL_CMD_ARG(show, NULL, "GC: white|black|border|checker", cmd_show, 2, 0),
 #else
     SHELL_CMD_ARG(show, NULL, "GC full refresh: white|black|border|checker|moon|cat|train", cmd_show, 2, 0),    /* epd show 要求一个图案名称。 */
+#endif
 #endif
     SHELL_CMD_ARG(sleep, NULL, "Enter panel deep sleep", cmd_sleep, 1, 0),                                      /* epd sleep 无额外参数。 */
     SHELL_SUBCMD_SET_END                                                                                        /* epd 命令表结束标记。 */

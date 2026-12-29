@@ -267,6 +267,13 @@ config BT_ANCS_AMS
 	help
 	This option enable or disable ancs_ams
 
+config BT_AMS_SHELL
+	bool "Apple Media Service shell commands"
+	depends on BT_ANCS_AMS && SHELL
+	default y
+	help
+	  Expose the amp test commands independently of BLE media service support.
+
 config CONNECT_ANCSAMS_AFTER_ENC
 	bool
 	prompt "Discover and connect ANCS/AMS after ble encrypted"

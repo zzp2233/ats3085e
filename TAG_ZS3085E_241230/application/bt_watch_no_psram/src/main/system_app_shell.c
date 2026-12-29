@@ -3109,6 +3109,10 @@ static int shell_at2get(const struct shell *sh, size_t argc, char *argv[])
  */
 static int cmd_acts_app(const struct shell *shell, size_t argc, char **argv)
 {
+#ifdef P4_V222_RESTRICT_SHELL
+    /* 共用头文件中的诊断回调仍做编译期类型检查。未注册的表由链接器回收。 */
+    ARG_UNUSED(acts_app_cmds);
+#endif
     /* 已登记的子命令由 Shell 表分派，此函数处理根入口和未知子命令。 */
     if(argc == 1)                         /* 只有app根命令时进入帮助路径。 */
     {
@@ -3122,6 +3126,18 @@ static int cmd_acts_app(const struct shell *shell, size_t argc, char **argv)
     return -EINVAL;                       /* 根命令收到未知参数。 */
 }
 
+#ifdef P4_V222_RESTRICT_SHELL
+    /* 只保留受上传状态机保护的业务入口，不公开原始 SPI/AT 或注错命令。 */
+    SHELL_STATIC_SUBCMD_SET_CREATE(p4_business_cmds,
+        SHELL_CMD(p4uploadfile, NULL, "P4 HTTPS upload <m4a path> <manifest path>", shell_p4uploadfile),
+#if P4_V217_LIVE
+        SHELL_CMD_ARG(p4reconcile, NULL, "Signed INIT/COMPLETE only <m4a path> <manifest path>", shell_p4reconcile, 3, 0),
+#endif
+        SHELL_SUBCMD_SET_END
+    );
+    SHELL_CMD_REGISTER(app, &p4_business_cmds, "Application shell commands", cmd_acts_app);
+#else
     /* 登记根命令 app 及其子命令表 acts_app_cmds；匹配 spi2ram 时，Shell 执行该子项保存的处理函数。 */
     SHELL_CMD_REGISTER(app, &acts_app_cmds, "Application shell commands", cmd_acts_app);
+#endif
 #endif
