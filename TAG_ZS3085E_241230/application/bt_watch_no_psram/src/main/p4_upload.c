@@ -7,6 +7,33 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#if P4_V220_RESPONSE_LOSS
+#if !P4_V220_RECOVERY || !P4_V217 || P4_V218_MEASURE || P4_V217_QUIET_TRACE || defined(P4_LOCAL_FAULT_TEST)
+#error Response-loss diagnostics require the isolated V220 recovery profile
+#endif
+#if !defined(P4_V220_PUT_ID) || !defined(P4_V220_COMPLETE_ID) || P4_V220_PUT_ID == P4_V220_COMPLETE_ID
+#error Select two independent diagnostic recording IDs
+#endif
+#define P4_LOSS_TEXT_(id) #id
+#define P4_LOSS_TEXT(id) P4_LOSS_TEXT_(id)
+
+/* One full-file legacy request per approved ID. The durable intent must have
+ * been stored before the real request. Let the normal state machine reconcile. */
+static int p4_loss_after_success(struct p4_work *w, const struct p4_record *r,
+                                 const struct p4_io *io, int ret, bool put, bool *fired)
+{
+    const char *id = put ? P4_LOSS_TEXT(P4_V220_PUT_ID) : P4_LOSS_TEXT(P4_V220_COMPLETE_ID);
+    if (*fired || ret || io->ats_tls || io->reconcile_only || w->http < 200 || w->http >= 300 ||
+        strcmp(r->local_id, id) || (put && (w->part_offset || w->part.size != r->size)) ||
+        w->durable.current.phase != (put ? P4_PUT_INTENT : P4_COMPLETE_INTENT))
+        return ret;
+    *fired = true;
+    io->event(io->context, put ? "DROP_PUT_ACK" : "DROP_COMPLETE_ACK", (int)w->http, w->received);
+    w->received = w->http = 0;
+    w->response[0] = '\0';
+    return P4_ERR_NETWORK;
+}
+#endif
 #if P4_SOURCE_TIMING
 #include <zephyr.h>
 
@@ -862,6 +889,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
 #endif
 #endif
     bool done, await_progress = false;
+#if P4_V220_RESPONSE_LOSS
+    bool loss_fired = false;
+#endif
     bool first_init            = true;   /* 仅本次上传的首次 init 可选用启动恢复入口。 */
 
     /* uploaded、contiguous 保存本次累计与连续进度；high、high_contiguous 保存两者的历史最高值，
@@ -947,6 +977,22 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
                                        );
 
         /* 签名 POST 的鉴权处理和预签名 PUT 不同。 */
+#if P4_V220_DONE_RESYNC
+        if(ret == P4_INIT_RESYNCED) {
+            /* Only a previously committed DONE record can use the fresh link.
+             * A second error is terminal, including ordinary network errors. */
+            ret = P4_ERR_LINK;
+            if(!first || w->requests != 1 || w->durable.current.phase != P4_DONE ||
+               w->http || w->received)
+                goto fail;
+            io->event(io->context, "INIT_RESYNC", ret, 1);
+            ret = signed_post(w, key, key_size, io, P4_INIT_PATH, false, false);
+            if(ret == P4_INIT_RESYNCED) ret = P4_ERR_LINK;
+            ret = request_error(ret, w->http, false);
+            if(ret) goto fail;
+        }
+        else
+#endif
         ret = request_error(ret, w->http, false);
 
         /* init 传输或 HTTP 分类出错时转 retry，由统一策略决定是否还有预算。 */
@@ -1138,6 +1184,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
             /* 传输层按需回读所选分片，不将整片载入 RAM。 */
             ret = io->request(io->context, w->spec, NULL, &w->part, w->part.size, w->response, P4_RESPONSE_MAX,
                               &w->received, &w->http);
+#if P4_V220_RESPONSE_LOSS
+            ret = p4_loss_after_success(w, r, io, ret, true, &loss_fired);
+#endif
 
             /* 记录本片结果和起点，便于对应服务端进度。 */
             io->event(io->context, stage, ret ? ret : (int)w->http, w->part_offset);
@@ -1223,6 +1272,9 @@ int p4_upload_run(struct p4_work *w, char spec[P4_SPEC_MAX + 1], const struct p4
         if ((ret = p4_checkpoint_save(w, P4_COMPLETE_INTENT, 0, r->size))) goto fail;
 #endif
         ret = signed_post(w, key, key_size, io, P4_COMPLETE_PATH, false, false);
+#if P4_V220_RESPONSE_LOSS
+        ret = p4_loss_after_success(w, r, io, ret, false, &loss_fired);
+#endif
 
         /* complete 的 401/403 按设备鉴权失败分类。 */
         ret = request_error(ret, w->http, false);

@@ -37,6 +37,13 @@ enum p4_error {
 };
 
 /* init 同时承担新建会话和查询同一录音服务端进度。 */
+#if P4_V220_DONE_RESYNC
+#if !P4_V220_RECOVERY || !P4_V217 || P4_V218_MEASURE || P4_V220_RESPONSE_LOSS || P4_V220_SCLK2
+#error DONE resync requires a non-injecting V220 recovery profile with the standard clock
+#endif
+/* Internal transport result, never a success or a general retry signal. */
+#define P4_INIT_RESYNCED (-1012)
+#endif
 #define P4_INIT_PATH "/voice-card/device/v1/oss/audio-sync/multipart/init"
 
 /* 只有分片均已确认并再次验源才提交 complete。 */

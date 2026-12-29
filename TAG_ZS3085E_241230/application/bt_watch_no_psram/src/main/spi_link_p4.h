@@ -25,6 +25,32 @@
 #error Fast FILE10 DATA requires 4 MHz PAIR controls
 #endif
 
+#if P4_V220_SCLK2
+#if !P4_V217_LIVE || !P4_V220_RECOVERY || P4_V218_MEASURE || P4_V220_RESPONSE_LOSS
+#error W52 SCLK trial requires a guarded live profile with no measurement or response injection
+#endif
+/* Caller holds the SPI lock. Change only the SCLK pad, never the mux or
+ * clock divider. The nested POST helper still owns the MOSI pad. */
+static int p4_w52_post_sclk2(const struct shell *sh, struct sfile_sender *x)
+{
+    const uint32_t reg = GPION_CTL(58);
+    const uint32_t original = sys_read32(reg);
+    if ((original & GPIO_CTL_MFP_MASK) != 3u)
+        return -EBUSY;
+    const uint32_t active = (original & ~GPIO_CTL_PADDRV_MASK) | GPIO_CTL_PADDRV_LEVEL(2);
+    int ret = -EIO;
+    sys_write32(active, reg);
+    if (sys_read32(reg) == active)
+        ret = sfile_run_w52_post(sh, x);
+    sys_write32(original, reg);
+    if (sys_read32(reg) != original) {
+        x->link_failed = true;
+        return -EIO;
+    }
+    return ret;
+}
+#endif
+
     /* 此适配层同步运行在串口 Shell 线程，与 P3 诊断串行执行，避免另分配常驻任务栈。 */
     struct p4_spi_source {
         const uint8_t *body;               /* 内存型 POST 的正文；录音 PUT 从 record 回读。 */
@@ -356,8 +382,14 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
     /* 阶段 3｜运行文件协议会话。sfile_run_context 负责驱动、READY 和远端 FINISH；可选诊断快照在会话结束后输出并释放，避免串口输出扰动时序。
      * 设备交付必须走配对文件协议，时钟由验证构建参数给出。 */
 #if P4_V217_LIVE
-    if(c->ats_tls && body && !record && !strncmp(spec, "POST\n", 5))
+    /* The signed control exchange is the same on both PUT routes.
+     * Keep the W52 POST pad and clock profile for legacy uploads too. */
+    if(body && !record && !strncmp(spec, "POST\n", 5))
+#if P4_V220_SCLK2
+        ret = p4_w52_post_sclk2(c->shell, x);
+#else
         ret = sfile_run_w52_post(c->shell, x);
+#endif
     else
 #endif
         ret = sfile_run_context(c->shell, x, NULL, true, P4_SPI_TEST_HZ);
@@ -463,6 +495,13 @@ static int p4_spi_request(void *context, const char *spec, const uint8_t *body, 
     }
 
     /* transport_fault 或 link_failed 表示两板间的传输失败，交由上传器按链路错误处理。 */
+#if P4_V220_DONE_RESYNC
+    if(ret == -EBADMSG && http->resync_confirmed && http->transport_fault &&
+       !http->link_failed && !x->link_failed && !s_ready_faulted && !sfile_boot_hard_fault &&
+       !http->response_complete && !*received && !*http_code && !http->wire_status &&
+       body && !record && !strncmp(spec, init_prefix, sizeof(init_prefix) - 1))
+        return P4_INIT_RESYNCED;
+#endif
     if(http->transport_fault || http->link_failed)
     {
         return P4_ERR_LINK;

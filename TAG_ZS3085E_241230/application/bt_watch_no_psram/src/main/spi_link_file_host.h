@@ -85,6 +85,9 @@ struct sfile_http_files {
 #if P4_V217
     bool release_after_read;
 #endif
+#if P4_V220_DONE_RESYNC
+    bool resync_confirmed;
+#endif
     unsigned int wire_status;    /* 保存从机文件协议状态，使上层区分 HTTP、交付与链路错误。 */
 
 #ifdef P4_SPI_DIAG
@@ -2526,6 +2529,9 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
 
     /* opened 记录驱动是否要关闭，finish_sent 标记最终确认已发送，影响能否安全 ABORT。 */
     bool opened = false, finish_sent = false;
+#if P4_V220_DONE_RESYNC
+    bool resynced = false;
+#endif
 
 #ifdef SPI_LINK_BOOT_SYNC
 
@@ -3026,6 +3032,10 @@ static int sfile_run_context(const struct shell *sh, struct sfile_sender *x, con
     {
         /* 尝试有限重同步只决定后续任务是否可用，保留原任务失败。 */
         int recovery = sfile_resync(x);
+#if P4_V220_DONE_RESYNC
+        /* Both fresh RESYNC acknowledgements must already have passed. */
+        resynced = recovery == 0;
+#endif
         if(recovery)                       /* RESYNC 未获确认时隔离链路；清理仍须继续关闭硬件。 */
         {
             x->link_failed = true;         /* 重同步失败将阻止后续普通事务。 */
@@ -3109,6 +3119,10 @@ unlock: {
 
         /* 原始线上状态留给上层区分交付和 HTTP 失败。 */
         x->http->wire_status = wire_status;
+#if P4_V220_DONE_RESYNC
+        x->http->resync_confirmed = resynced && opened && !end_ret && !x->link_failed &&
+            !x->half_pair && !x->resync_active && !x->resync_needed && !s_ready_faulted;
+#endif
 
         /* 链路已失效、仍待重同步或 READY 收尾出错，任何一种都标记 transport_fault。 */
         if(x->link_failed || x->resync_needed || end_ret)
