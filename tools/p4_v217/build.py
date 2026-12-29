@@ -19,7 +19,32 @@ FLAGS = ['V216=ON', 'ATS_TLS=OFF', 'W52_TRIM=OFF', 'READER=OFF', 'R15_TRIM=ON',
          'ECHO_BENCH=ON', 'SPI_BENCH=ON', 'V217_LIVE=ON']
 
 
-def compile_profile(out, profile, *, measure_v218=False, recovery=False):
+def compile_profile(out, profile, *, measure_v218=False, recovery=False,
+                    compare_v219=False, coalesce_v219=False, drain_fetch_v219=False,
+                    arm_fetch_v219=False, dvfs_v219=False, ring_v219=False, memory_v219=False,
+                    ring_live_v219=False, ring_model_v219=False, compact_v219=False, overlap_v219=False):
+    if overlap_v219 and not compact_v219:
+        raise ValueError('overlap requires compact ring')
+    negotiated = ring_live_v219 or ring_model_v219
+    if compact_v219 and not negotiated:
+        raise ValueError('compact requires an explicit negotiated ring profile')
+    if negotiated:
+        if (ring_live_v219 == ring_model_v219 or profile != ('live' if ring_live_v219 else 'candidate')
+                or memory_v219 or coalesce_v219 or not all((measure_v218, recovery, compare_v219,
+                                                           dvfs_v219, drain_fetch_v219, arm_fetch_v219, ring_v219))):
+            raise ValueError('negotiated ring requires an isolated guarded comparison and matching profile')
+    if ring_v219 and not arm_fetch_v219:
+        raise ValueError('ring requires offline ARM and FETCH')
+    if dvfs_v219 and not negotiated and (not compare_v219 or profile != 'live' or coalesce_v219 or drain_fetch_v219):
+        raise ValueError('DVFS comparison requires the guarded live baseline')
+    if arm_fetch_v219 and not drain_fetch_v219:
+        raise ValueError('compound ARM requires the paired keyless comparison')
+    if drain_fetch_v219 and not negotiated and (not compare_v219 or profile != 'candidate'):
+        raise ValueError('fused FETCH requires the paired keyless comparison')
+    if (compare_v219 or coalesce_v219) and (not recovery or profile not in ('live', 'candidate')):
+        raise ValueError('V219 requires the guarded W52 or keyless test profile')
+    if compare_v219 and not measure_v218:
+        raise ValueError('V219 comparison requires V218 timing')
     if measure_v218 and profile not in ('live', 'candidate'):
         raise ValueError('V218 requires the W52 live or keyless test profile')
     env = {k: v for k, v in os.environ.items() if not k.startswith('P4_') and
@@ -57,6 +82,33 @@ def compile_profile(out, profile, *, measure_v218=False, recovery=False):
             args.append('-DP4_V220_RECOVERY=ON')
         if measure_v218:
             args.append('-DP4_V218_MEASURE=ON')
+        if compare_v219:
+            args.append('-DP4_V219_COMPARE=ON')
+            if profile == 'live' or memory_v219 or ring_model_v219:
+                # W52's previous Shell high-water measurement left only 32 bytes.
+                idx = next(i for i, arg in enumerate(args) if str(arg).startswith('-DOVERLAY_CONFIG='))
+                args[idx] += ';' + (HERE.parent/'p4_v222/shell_stack.conf').as_posix()
+        if coalesce_v219:
+            args.append('-DP4_V219_COALESCE=ON')
+        if drain_fetch_v219:
+            args.append('-DP4_V219_DRAIN_FETCH=ON')
+        if arm_fetch_v219:
+            args.append('-DP4_V219_ARM_FETCH=ON')
+        if memory_v219:
+            assert ring_v219 and profile == 'candidate'
+            args.append('-DP4_V219_MEMORY=ON')
+        if ring_v219:
+            args.append('-DP4_V219_RING=ON')
+        if overlap_v219:
+            args.append('-DP4_V219_OVERLAP=ON')
+        if compact_v219:
+            args.append('-DP4_V219_COMPACT=ON')
+        if ring_live_v219:
+            args.append('-DP4_V219_RING_LIVE=ON')
+        if ring_model_v219:
+            args.append('-DP4_V219_RING_MODEL=ON')
+        if dvfs_v219:
+            args.append('-DP4_V219_DVFS=ON')
         out.mkdir()
         if profile == 'conflicts':
             for flag in FLAGS:

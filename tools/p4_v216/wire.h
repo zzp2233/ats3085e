@@ -3,7 +3,13 @@
 #define P4_V216_WIRE_H
 #define PAIR216 0x50321601u
 #define PROTO216 216u
+#if P4_V219_COMPACT
+#define CAP216 0x02190087u
+#elif P4_V219_RING_LIVE || P4_V219_RING_MODEL
+#define CAP216 0x02190076u
+#else
 #define CAP216 0x02160001u
+#endif
 #define TARGET216 1u
 enum { V216_EMPTY, V216_PENDING, V216_DRAINED }; /* control Answer.stamp */
 _Static_assert(sizeof(Request)==60 && sizeof(Answer)==464, "L25 ABI");

@@ -200,6 +200,18 @@ static int result216(int rc)
 static int send216(void *ctx, const unsigned char *src, size_t n)
 {
     if (!check(ctx) || !src || !n) return -EINVAL;
+#if P4_V219_COALESCE
+    /* L25 checked these totals and credit on the preceding exchange. A tiny
+     * partial send still occupies all ten slots. Give the peer one chance to
+     * drain queued bytes first, without sleeping on each small credit update.
+     * Never defer a fitting tail, zero-credit backpressure or an ACK retry. */
+    unsigned credit = bridge.port.win * UP209 - (bridge.taken - bridge.sent);
+    if (credit && credit < 2048u && credit < n) {
+        int rc = p4_l25_transport.probe(&bridge.port);
+        if (rc < 0 && rc != -EAGAIN) return result216(rc);
+        if (!check(ctx)) return -ECANCELED;
+    }
+#endif
     return result216(p4_l25_transport.send(&bridge.port, src, n));
 }
 

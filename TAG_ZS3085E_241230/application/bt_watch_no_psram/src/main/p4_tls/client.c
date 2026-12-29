@@ -83,7 +83,7 @@ static struct {
 static struct {
     struct p4_target target;
     struct p4_reply reply;
-    unsigned char block[4096];
+    unsigned char block[MBEDTLS_SSL_OUT_CONTENT_LEN];
     const struct p4_record *record;
     const char *spec;
     struct p4_tls_client *client;
@@ -268,12 +268,133 @@ static int write_all(struct connection *c, const unsigned char *p, unsigned n)
     return 0;
 }
 
+#if P4_V219_OVERLAP
+#include "p4_v216/port.h"
+#include "p4_v217/adapter.h"
+
+/* One owner, one sealed record. Only the non-session V217 body uses this BIO.
+ * A normal mbedtls_ssl_write has fully returned before entering transport.
+ * Never send a speculative record, or advance submitted, until both answers
+ * for the preceding ARM and the L25 window checks have succeeded. */
+static struct {
+    unsigned char wire[MBEDTLS_SSL_OUT_CONTENT_LEN + 29];
+    unsigned used, expected, next, offer, staged;
+    int failure;
+} pipe219;
+
+static int capture219(void *ctx, const unsigned char *src, size_t n)
+{
+    if (ctx != &batch.conn || !src || !n || pipe219.used || n != pipe219.expected ||
+        n > sizeof pipe219.wire || expired(ctx)) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    memcpy(pipe219.wire, src, n);
+    pipe219.used = n;
+    return (int)n;
+}
+
+static int reject_read219(void *ctx, unsigned char *dst, size_t n)
+{
+    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+static int seal219(unsigned offset)
+{
+    struct connection *c = &batch.conn;
+    const struct p4_record *record = job.record;
+    if (expired(c)) return c->failure;
+    if (offset >= record->size) return P4_ERR_LOCAL;
+    unsigned n = MIN(record->size - offset, sizeof job.block);
+    if (record->read(record->source, offset, job.block, n)) return P4_ERR_SOURCE;
+    if (check_time(c) || !valid_chain()) return P4_ERR_AUTH;
+    if (expired(c)) return c->failure;
+    if (!offset) {
+        c->client->body_started = 1;
+        p218_stamp(P218_BODY0);
+    }
+    /* The negotiated TLS 1.2 AES-GCM record has 5+8+16 overhead.
+     * A split, unexpected output or WANT is fatal. Do not replay SSL writes. */
+    pipe219.used = 0;
+    pipe219.expected = n + 29;
+    mbedtls_ssl_set_bio(&c->ssl, c, capture219, reject_read219, NULL);
+    int rc = mbedtls_ssl_write(&c->ssl, job.block, n);
+    mbedtls_ssl_set_bio(&c->ssl, c, send_bytes, recv_bytes, NULL);
+    if (rc != (int)n || pipe219.used != pipe219.expected)
+        return c->failure ? c->failure : P4_ERR_LINK;
+    pipe219.next = offset + n;
+    return 0;
+}
+
+bool p4_tls_can_preseal219(unsigned length)
+{
+    /* A short-credit ARM must leave the unsent suffix intact. */
+    return length && pipe219.offer == length && pipe219.next < job.record->size;
+}
+
+void p4_tls_preseal219(void)
+{
+    pipe219.offer = 0;
+    ++pipe219.staged;
+    pipe219.failure = seal219(pipe219.next);
+}
+
+static int body219(struct connection *c)
+{
+    struct p4_tls_client *t = c->client;
+    const struct p4_record *record = job.record;
+    while (t->submitted < record->size) {
+        if (expired(c)) return c->failure;
+        int pending = t->io->pending(t->channel);
+        if (pending < 0) return P4_ERR_LINK;
+        if (pending || mbedtls_ssl_check_pending(&c->ssl)) {
+            /* A sealed, unsent record advanced TLS TX. Drop the stream without
+             * close_notify or another send. The owner must reconcile the PUT. */
+            return pipe219.next == t->submitted ? 0 : P4_ERR_LINK;
+        }
+        if (pipe219.next == t->submitted) {
+            int rc = seal219(t->submitted);
+            if (rc) return rc;
+        }
+        if (check_time(c) || !valid_chain()) return P4_ERR_AUTH;
+        unsigned end = pipe219.next;
+        unsigned size = pipe219.used;
+        if (end <= t->submitted || end > record->size ||
+            size != end - t->submitted + 29) return P4_ERR_LOCAL;
+        for (unsigned at = 0; at < size;) {
+            if (expired(c)) return c->failure;
+            unsigned left = size - at;
+            /* L25 copies the entire offered prefix into its own ten slots
+             * before the hook can recycle wire. Never run SSL from its BIO. */
+            pipe219.offer = left;
+            int sent = t->io->send(t->channel, pipe219.wire + at, left);
+            pipe219.offer = 0;
+            int rc = progress(c, sent, left, MBEDTLS_ERR_SSL_WANT_WRITE);
+            if (rc != (int)left && (pipe219.failure || pipe219.next != end))
+                return P4_ERR_LINK;
+            if (again(c, rc)) continue;
+            if (rc <= 0) return c->failure ? c->failure : P4_ERR_LINK;
+            at += rc;
+        }
+        t->submitted = end;
+        if (pipe219.failure) return pipe219.failure;
+        if (end == record->size) p218_stamp(P218_BODY1);
+    }
+    return 0;
+}
+#endif
+
 static int put(struct connection *c)
 {
     const struct p4_record *record = job.record;
     struct p4_tls_client *t = c->client;
     int rc = write_all(c, job.target.head, job.target.size);
     if (rc) return rc;
+#if P4_V219_OVERLAP
+    if (!t->session && t->io->send == p4_v216_transport.send) {
+        rc = body219(c);
+        printk("V219 overlap staged=%u rc=%d\n", pipe219.staged, rc);
+        mbedtls_platform_zeroize(&pipe219, sizeof pipe219);
+        if (rc) return rc;
+    } else
+#endif
     while (t->submitted < record->size) {
         if (expired(c)) return c->failure;
         int pending = t->io->pending(t->channel);

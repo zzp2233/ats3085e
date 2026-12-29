@@ -20,6 +20,11 @@ int p4_v217_stop(void);
 int p4_v217_bus_begin(void);
 int p4_v217_bus_end(int failed);
 int p4_v217_grant(void);
+#if P4_V219_OVERLAP
+bool p4_tls_can_preseal219(unsigned length);
+void p4_tls_preseal219(void);
+void p4_v219_grant_start(uint32_t start_ms);
+#endif
 int p4_v217_rate(unsigned hz);
 int p4_v217_block(const uint8_t *, uint8_t *);
 int p4_v217_lease(bool park);
