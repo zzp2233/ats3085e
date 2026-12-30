@@ -19,7 +19,11 @@ def clock(time):
     return time.isoformat(' ', timespec='milliseconds')[:23]
 
 
-def action(text):
+def action(text, tool=''):
+    if tool in ('wait', 'functions.wait'):
+        return '等待原工具返回'
+    if 'eff_pipeline.py' in text and '--authorize' in text:
+        return '启动一键实测及等待'
     if 'tools.write_stdin' in text:
         return '查询运行中进程'
     if 'apply_patch' in text:
@@ -52,7 +56,7 @@ def timeline(events, labels):
             call = p['call_id']
             if call in current['calls']:
                 raise ValueError('duplicate action')
-            current['calls'][call] = [stamp(event), action(p.get('input', '') or ''), None]
+            current['calls'][call] = [stamp(event), action(p.get('input', '') or '', p.get('name', '')), None]
         elif kind in ('custom_tool_call_output', 'function_call_output') and p.get('call_id') in current['calls']:
             current['calls'][p['call_id']][2] = stamp(event)
         elif kind == 'task_complete' and p['turn_id'] == current['key']:
@@ -75,7 +79,7 @@ def timeline(events, labels):
             name = names.get(str(i), default)
             if not re.fullmatch(r'[A-Za-z0-9一-鿿_、与 -]+', name):
                 raise ValueError('invalid step name')
-            polls += int(default == '查询运行中进程')
+            polls += int(default in ('查询运行中进程', '等待原工具返回'))
             elapsed = seconds(start, end)
             added = max(0, seconds(max(prev, start), end))
             busy += added

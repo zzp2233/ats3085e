@@ -22,3 +22,11 @@ class TurnTiming(unittest.TestCase):
         del events[4]
         with self.assertRaises(ValueError):
             timeline(events, {'1234': {'label': 'L1'}})
+
+    def test_wrapper_and_desktop_wait(self):
+        events = list(self.events())
+        events[1]['payload'].update(input='eff_pipeline.py run --authorize ... tools.write_stdin')
+        events[2]['payload'].update(name='wait', type='function_call')
+        rows, totals = timeline(events, {'1234': {'label': 'L1'}})
+        self.assertEqual(totals[0][4:6], [2, 1])
+        self.assertEqual(rows[1][2], '等待原工具返回')
