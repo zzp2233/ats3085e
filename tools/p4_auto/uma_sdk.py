@@ -55,19 +55,19 @@ def verify_device(event):
             == ('COM7', board.UMA_USB, 0x2ecc, 0x3004), 'unexpected Aboot device')
 
 
-def verify_package(event):
+def verify_package(event, app_size=264128):
     commands = event['commands']
     require([c['command'] for c in commands] == ['require']*3 + ['progress','call','call','partition','partition','flash'],
             'vendor command list differs')
     last = commands[-1]
-    require((last['image'], last['partition'], last['imageSize']) == ('app.bin','app',264128), 'APP_ONLY required')
+    require((last['image'], last['partition'], last['imageSize']) == ('app.bin','app',app_size), 'APP_ONLY required')
 
 
-def sdk(uma, data, live=False):
+def sdk(uma, data, live=False, package_sha=board.UMA_SHA):
     dll_path = uma.TOOL.with_name('aboot.dll')
     require(ct.sizeof(ct.c_void_p) == 8 and hashlib.sha256(dll_path.read_bytes()).hexdigest() == DLL_SHA,
             'pinned x64 Aboot library required')
-    uma.validate(data, board.UMA_SHA)
+    app = uma.validate(data, package_sha)
     lib = ct.CDLL(str(dll_path))
     events = queue.Queue()
     image = ct.create_string_buffer(data)
@@ -99,7 +99,7 @@ def sdk(uma, data, live=False):
     while True:
         event = read(max(.01, deadline-time.monotonic()))
         if event['event'] == 1:
-            verify_package(event)
+            verify_package(event, 264128 if package_sha == board.UMA_SHA else len(app))
             break
         require(time.monotonic() < deadline, 'package validation timeout')
     if live:
