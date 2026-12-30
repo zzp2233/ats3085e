@@ -1,0 +1,76 @@
+{
+  "route": "B",
+  "failure": "freeze-reconcile-original",
+  "startup": "ATS-then-UMA",
+  "endpoint_alias": "original-approved",
+  "timeout_s": 260,
+  "recording": {
+    "bytes": 3393986,
+    "sha256": "60312131e2e89128a77e03aa2b19e2a3f6f4144fe48be57a3320304595de2631"
+  },
+  "baseline": {
+    "ats": {
+      "label": "L125",
+      "sha256": "17106b2e6c3f2f377d19cf3105a6f54a5b3498a186598d5ff4163a3ca4ae1e7f"
+    },
+    "uma": {
+      "label": "L176",
+      "sha256": "a9965d2ec3e78a41facb584949625d342a188b43fb6f0c3e2c7799d6f31148ca"
+    }
+  },
+  "candidate": {
+    "ats": {
+      "label": "L64",
+      "sha256": "ff24049d35ec67f4f4fc60e9f48b0d93e9af0032625ad1d68d7eba78f564ae46"
+    },
+    "uma": {
+      "label": "R10 LIVE",
+      "sha256": "90ec9377ff1df2c7bf7c8dabcbcd66fde641c39f72812ad408bc2c6425dbfa2b"
+    }
+  },
+  "capture": {
+    "channels": [
+      2,
+      3,
+      5
+    ],
+    "sample_hz": 25000000,
+    "duration_ms": 1000
+  },
+  "slots": [
+    {
+      "archive": "V2.0.24/L178",
+      "manifest": "tmp/p4224178.jsn",
+      "trace": "off",
+      "pair": "baseline",
+      "type": "upload"
+    },
+    {
+      "archive": "V2.0.24/L179",
+      "manifest": "tmp/p4224179.jsn",
+      "trace": "on",
+      "pair": "baseline",
+      "type": "upload"
+    },
+    {
+      "archive": "V2.0.24/L180",
+      "manifest": "tmp/p4224180.jsn",
+      "trace": "on",
+      "pair": "baseline",
+      "type": "upload"
+    },
+    {
+      "archive": "V2.0.24/L181",
+      "manifest": "tmp/p4224181.jsn",
+      "trace": "off",
+      "pair": "baseline",
+      "type": "upload"
+    },
+    {
+      "archive": "V2.0.29/L182",
+      "trace": "off",
+      "pair": "candidate",
+      "type": "restore"
+    }
+  ]
+}
