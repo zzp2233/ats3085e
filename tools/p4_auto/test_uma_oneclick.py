@@ -65,19 +65,20 @@ class OneClick(unittest.TestCase):
 
     def test_live_wrapper_archives_failure_and_refuses_reentry(self):
         with tempfile.TemporaryDirectory(dir=one.phase / 'L193/tmp') as scratch:
-            archive = Path(scratch) / 'L194'
+            archive = Path(scratch) / 'L196'
             root = archive / 'tmp'
             root.mkdir(parents=True)
+            (archive / 'plan.txt').write_text('P4-UMA-ONECLICK L196', encoding='utf-8')
             uma = Mock()
             uma.usb_state.return_value = 'normal'
             inputs = dict(downloader_present=True, packages=[dict(sha256='a' * 64, path='fixture.zip')])
-            with patch.object(one, 'live_archive', archive), \
+            with patch.object(one, 'phase', archive.parent), \
                     patch.object(one, 'offline_inputs', return_value=(None, uma, inputs)), \
                     patch.object(one.board, 'adapters', return_value=[None, None, None, uma]) as adapters, \
                     patch.object(one, 'execute_rounds', side_effect=ValueError('ordered check stopped')) as execute, \
                     redirect_stdout(io.StringIO()):
-                self.assertEqual(one.main(['run', '--authorize', 'L194']), 3)
-                self.assertEqual(one.main(['run', '--authorize', 'L194']), 3)
+                self.assertEqual(one.main(['run', '--authorize', 'L196']), 3)
+                self.assertEqual(one.main(['run', '--authorize', 'L196']), 3)
             adapters.assert_called_once()
             execute.assert_called_once()
             self.assertTrue((root / 'oneclick.once.json').is_file())
@@ -86,3 +87,19 @@ class OneClick(unittest.TestCase):
             (root / 'console.log').write_text('changed', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'evidence digest changed'):
                 one.verify_archived_hashes(archive)
+
+    def test_failure_preserves_success_count(self):
+        def stopped(mode, group, report, start):
+            report.update(successful_rounds=1, consecutive_passes=1)
+            return 3
+
+        output = io.StringIO()
+        with patch.object(one, 'live', side_effect=stopped), redirect_stdout(output):
+            self.assertEqual(one.main(['run', '--authorize', 'L196']), 3)
+        report = json.loads(output.getvalue())
+        self.assertEqual((report['successful_rounds'], report['consecutive_passes']), (1, 0))
+
+    def test_bench_lease_excludes_other_groups(self):
+        with one.bench_lease(), self.assertRaisesRegex(ValueError, 'already leased'):
+            with one.bench_lease():
+                self.fail('accepted a second lease')

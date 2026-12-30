@@ -112,6 +112,15 @@ def fallback_stop_receipt(out):
     return parsed
 
 
+def wait_for_remount(cap, start):
+    """Only accept fresh ATS events after this eject, never the first boot."""
+    deadline = time.monotonic() + 12
+    for marker in (b'fs (/NOR:) init success', b'bt init ok!', b'Ble start adv'):
+        _, _, start = cap.wait(4, start, re.escape(marker), max(0, deadline-time.monotonic()))
+        cap.guard()
+    return start
+
+
 def run(source, out, *, ats_write_ready=False):
     out = out.resolve(strict=True)
     tmp = next((p for p in (out, *out.parents) if p.name == 'tmp'), None)
@@ -158,12 +167,14 @@ def run(source, out, *, ats_write_ready=False):
         fat = inventory(volume)
         audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE, 'FAT or recording differs')
         audit.persist_once(out / 'pre-local-fat.json', fat)
+        cursor = len(cap.lines)
         eject(device)
         deadline = time.monotonic() + 12
         while usb(board.ATS_USB):
             audit.require(time.monotonic() < deadline, 'MSC still present')
             time.sleep(.2)
         audit.persist_once(out / 'msc-exit.json', {'present': False})
+        return cursor
 
     audit.persist_once(out / 'recovery.once.json', {'time_ns': time.time_ns(), 'scenario': report['scenario']})
     try:
@@ -207,12 +218,20 @@ def run(source, out, *, ats_write_ready=False):
                 cap.guard()
                 audit.persist_once(out / 'uma-ready.json', {'usb': 'normal', 'model': 'UMA503-V7', 'rx_dma_boot': True})
                 step('fat-and-eject')
-                inventory_and_eject()
+                cursor = inventory_and_eject()
                 report['fat_entries'] = len(expected[2])
+                if (tmp / 'oneclick.once.json').is_file():
+                    step('ats-remount')
+                    end = wait_for_remount(cap, cursor)
+                    audit.require(not usb(board.ATS_USB), 'MSC returned before local transfer')
+                    audit.persist_once(out / 'remount-ready.json', {'start': cursor, 'end': end})
                 step('local-once')
                 idx = board.send_once(cap, out, b'app p4local')
                 _, terminal, _ = cap.wait(4, idx, rb'W52 LOCAL ret=-?[0-9]+ (?:PASS|FAIL)', 95)
-                audit.require(terminal.data == b'W52 LOCAL ret=0 PASS', 'local transfer failed')
+                if terminal.data != b'W52 LOCAL ret=0 PASS':
+                    with (out / 'local-uart.tsv').open('xb') as stream:
+                        stream.write(board.uart_bytes(cap.lines[idx:]))
+                    raise ValueError('local transfer failed: ' + terminal.data.decode('ascii', 'replace'))
                 time.sleep(12)
                 cap.guard()
                 raw = board.uart_bytes(cap.lines[idx:])

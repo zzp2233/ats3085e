@@ -1,6 +1,8 @@
 """Fixed L64 / R10 five-round entry point. Inspect and replay read disk only."""
 import argparse
 import contextlib
+import ctypes
+from ctypes import wintypes
 from datetime import datetime, timezone
 import json
 import msvcrt
@@ -13,14 +15,13 @@ import time
 import uma_restore_series as series
 from flash_boards import load_uma
 from model import ARCHIVE, digest
+from uma_sdk import group_number, registered_group
 
 board = series.board
 require = series.audit.require
 phase = ARCHIVE / 'V2.0.29'
 source = phase / 'L182'
-live_archive = phase / 'L194'
 deps = ARCHIVE / 'V2.0.23/L102/tmp/pydeps'
-command = 'py -3.9 -B tools/p4_auto/uma_oneclick.py run --authorize L194'
 
 
 def repository(root):
@@ -62,14 +63,15 @@ def create_text(path, content):
         stream.write(content)
 
 
-def operation_sheet():
-    return f'''# P4_V2_0 · V2.0.29 · L194 五轮顺序验收
+def operation_sheet(group):
+    command = f'py -3.9 -B tools/p4_auto/uma_oneclick.py run --authorize {group}'
+    return f'''# P4_V2_0 · V2.0.29 · {group} 五轮顺序验收
 
-- **现在做** A 放行后执行 L194 五轮自动验收。
+- **现在做** A 放行后执行 {group} 五轮自动验收。
 - **需要你做** 交付独占台架并保持当前保护配对和接线。
 - **做完看** 五轮写入回执、顺序启动、本地全长和保护读回。
 
-### P4_V2_0 · L194 R1–R5
+### P4_V2_0 · {group} R1–R5
 
 **烧哪块板。** 每轮 503 写一次 {series.PACKAGE.name}，APP_ONLY。ATS 沿用已实装的 {board.VERSION} 保护版。
 
@@ -141,6 +143,7 @@ def record_round(folder, result, report, seen):
     require(tid not in seen, 'duplicate transaction across rounds')
     seen.add(tid)
     report['rounds'].append(details)
+    report['successful_rounds'] = len(report['rounds'])
     if series.counts_for_series(details):
         report['consecutive_passes'] += 1
         return True
@@ -248,7 +251,8 @@ def archive_result(root, report, mode, start):
     machine = archive / (prefix + 'REPORT.json')
     human = archive / (prefix + 'RESULTS.md')
     series.audit.persist_once(machine, report)
-    lines = ['# L194 五轮验收结果', '', f"通过 {report['consecutive_passes']}/5，退出码 {report['exit_code']}。",
+    lines = [f'# {archive.name} 五轮验收结果', '',
+             f"成功 {report['successful_rounds']}/5，连续通过 {report['consecutive_passes']}/5，退出码 {report['exit_code']}。",
              f"进度停在 {report['stage']}。", '']
     if report.get('reason'):
         lines += [f"现场记录已保留。停止原因 {report['reason']}", '']
@@ -261,19 +265,41 @@ def archive_result(root, report, mode, start):
                        archive / (prefix + 'EVIDENCE_SHA256SUMS.txt'), machine, human], prefix + 'SHA256SUMS.txt')
 
 
-def live(mode, report, start):
-    require(live_archive.is_dir() and live_archive.resolve() == live_archive, 'A must prepare the L194 archive')
+@contextlib.contextmanager
+def bench_lease():
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    handle = create(None, False, r'Global\P4UMAOneclickBench')
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        require(error != 183, 'one-click bench already leased')
+        yield
+    finally:
+        close(handle)
+
+
+def live(mode, group, report, start):
+    live_archive = registered_group(phase, group)
     root = live_archive / 'tmp'
-    require(root.is_dir() and root.resolve() == root, 'L194 tmp directory required')
-    with (root / 'series.lease').open('a+b') as lease:
+    require(root.is_dir() and root.resolve() == root, 'group tmp directory required')
+    if mode == 'run':
+        require(not any(root.iterdir()), 'new group tmp must be empty')
+    with bench_lease(), (root / 'series.lease').open('a+b') as lease:
         lease.seek(0)
         msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
         intent = root / 'oneclick.once.json'
         resume = mode == 'resume'
         if resume:
-            require(intent.is_file() and (live_archive / 'BOARD_TEST.md').is_file(), 'original L194 run required')
+            require(intent.is_file() and (live_archive / 'BOARD_TEST.md').is_file(), 'original group run required')
             original = series.load(intent)
-            require(original['archive'] == 'L194' and original['mode'] == 'run', 'original L194 intent differs')
+            require(original['archive'] == group and original['mode'] == 'run', 'original group intent differs')
             verify_archived_hashes(live_archive)
             require(all(folder.is_dir() and (folder / 'ordered').is_dir() and folder.resolve() == folder and
                         (folder / 'ordered').resolve() == folder / 'ordered' for folder in rounds_at(root)), 'round paths differ')
@@ -281,17 +307,17 @@ def live(mode, report, start):
         else:
             require(not any(path.name != 'series.lease' for path in root.iterdir()) and
                     not any(path.name != 'tmp' and path.name != 'plan.txt' for path in live_archive.iterdir()),
-                    'L194 already contains evidence')
+                    'group already contains evidence')
         tick = time.perf_counter()
         expected, _, report['inputs'] = offline_inputs()
         require(report['inputs']['downloader_present'], 'approved adownload executable missing')
         report['seconds']['input_preflight'] = round(time.perf_counter() - tick, 6)
         if resume:
             require(original['inputs']['packages'] == report['inputs']['packages'], 'original package identity differs')
-            series.audit.persist_once(root / 'oneclick-resume.once.json', {'archive': 'L194', 'mode': mode})
+            series.audit.persist_once(root / 'oneclick-resume.once.json', {'archive': group, 'mode': mode})
         else:
-            series.audit.persist_once(intent, {'archive': 'L194', 'mode': mode, 'inputs': report['inputs']})
-            create_text(live_archive / 'BOARD_TEST.md', operation_sheet())
+            series.audit.persist_once(intent, {'archive': group, 'mode': mode, 'inputs': report['inputs']})
+            create_text(live_archive / 'BOARD_TEST.md', operation_sheet(group))
             create_text(live_archive / 'INPUT_SHA256SUMS.txt', ''.join(
                 f"{item['sha256']}  {item['path']}\n" for item in report['inputs']['packages']))
             for folder in rounds_at(root):
@@ -320,6 +346,8 @@ def live(mode, report, start):
             code = 3
         report['exit_code'] = code
         report['decision'] = 'accepted' if code == 0 else 'freeze'
+        if code:
+            report['consecutive_passes'] = 0
         if code == 0:
             report['stage'] = 'complete'
         archive_result(root, report, mode, start)
@@ -327,7 +355,7 @@ def live(mode, report, start):
 
 
 class ConsoleTee:
-    ORDERED_STAGES = {'ats-first', 'uma-second', 'fat-and-eject', 'local-once', 'post-local'}
+    ORDERED_STAGES = {'ats-first', 'uma-second', 'fat-and-eject', 'ats-remount', 'local-once', 'post-local'}
 
     def __init__(self, archive, progress, report):
         self.archive = archive
@@ -348,22 +376,29 @@ class ConsoleTee:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('inspect', 'run', 'resume', 'replay'))
-    parser.add_argument('--authorize', choices=('L194',))
-    parser.add_argument('--evidence', choices=('L192', 'L194'), default='L194')
+    parser.add_argument('--authorize')
+    parser.add_argument('--evidence')
     args = parser.parse_args(argv)
     start = time.perf_counter()
-    report = dict(mode=args.mode, stage='input-preflight', rounds=[], consecutive_passes=0, rounds_required=5, seconds={})
+    report = dict(mode=args.mode, stage='input-preflight', rounds=[], successful_rounds=0,
+                  consecutive_passes=0, rounds_required=5, seconds={})
     try:
         if args.mode in ('run', 'resume'):
-            require(args.authorize == 'L194' and args.evidence == 'L194', 'explicit L194 board authorization required')
-            code = live(args.mode, report, start)
+            require(args.authorize and args.evidence is None, 'explicit board group authorization required')
+            report['group'] = args.authorize
+            code = live(args.mode, args.authorize, report, start)
         else:
             require(args.authorize is None, 'authorization flag applies only to board modes')
             _, uma, report['inputs'] = offline_inputs()
             report['seconds']['input_preflight'] = round(time.perf_counter()-start, 6)
             code = 0
             if args.mode == 'replay':
-                root = (phase / args.evidence / 'tmp').resolve(strict=True)
+                group = args.evidence or 'L194'
+                group_number(group)
+                archive = phase / group if group in ('L192', 'L194') else registered_group(phase, group)
+                root = (archive / 'tmp').resolve(strict=True)
+                require(root == archive.resolve() / 'tmp', 'replay tmp path mismatch')
+                report['group'] = group
                 verify_archived_hashes(root.parent)
                 code = replay(root, uma, report)
             report['decision'] = 'verified' if code == 0 else 'freeze'
@@ -371,6 +406,8 @@ def main(argv=None):
         report.update(decision='freeze', reason=str(exc) or type(exc).__name__)
         code = 3
     report['exit_code'] = code
+    if code:
+        report['consecutive_passes'] = 0
     print(json.dumps(report, ensure_ascii=True, indent=2))
     return code
 

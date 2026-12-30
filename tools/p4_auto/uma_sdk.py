@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import time
@@ -15,6 +16,38 @@ DLL_SHA = '9880bf743133ecb920fea0040983bd95046708d6b86ab74af09e8fc1a98f7762'
 OPTIONS = dict(baudRate=115200, usbOnly=True, usbAutoEnable=False, enableOnce=True,
                reboot=True, autoBoot=False, productionMode=False, atFallback=False, disabledGroups=[])
 require = audit.require
+PHASE = board.ROOT / 'artifacts/board_test/V2/P4_V2_0/V2.0.29'
+
+
+def group_number(group):
+    require(group is not None and re.fullmatch(r'L[1-9][0-9]*', group), 'expected L followed by a positive integer')
+    return int(group[1:])
+
+
+def registered_group(phase, group):
+    require(group_number(group) >= 196, 'live groups start at L196')
+    archive = phase.resolve() / group
+    require(archive.is_dir() and archive.resolve() == archive, 'registered archive path required')
+    plan = archive / 'plan.txt'
+    require(plan.resolve() == plan, 'group plan path mismatch')
+    require(f'P4-UMA-ONECLICK {group}' in plan.read_text(encoding='utf-8-sig').splitlines(),
+            f'plan.txt must contain the line P4-UMA-ONECLICK {group}')
+    return archive
+
+
+def round_intent(out, group, phase=PHASE):
+    archive = registered_group(phase, group)
+    out = out.resolve(strict=True)
+    folder = out.parent
+    root = archive / 'tmp'
+    require(folder.parent == root and folder.name in ('R1', 'R2', 'R3', 'R4', 'R5') and
+            out.name == 'uma-flash', 'SDK group and round path mismatch')
+    launch = json.loads((root / 'oneclick.once.json').read_bytes())
+    write = json.loads((folder / 'uma-install.once.json').read_bytes())
+    require(launch['archive'] == group and launch['mode'] == 'run' and write['mode'] == 'APP_ONLY' and
+            write['sha256'] == board.UMA_SHA and (folder / 'preflash.pass.json').is_file(), 'missing matching SDK intent')
+    require(not (folder / 'sdk-enable.once.json').exists(), 'SDK already enabled for round')
+    return folder
 
 
 def verify_device(event):
@@ -110,6 +143,8 @@ def sdk(uma, data, live=False):
 
 def run(uma, out, note):
     """Use the same physical preflight, markers, and recovery gates as flash503."""
+    group = out.resolve(strict=True).parents[2].name
+    round_intent(out, group)
     data = PACKAGE.read_bytes()
     markers = uma.boot_markers(uma.validate(data, board.UMA_SHA))
     script = str(Path(__file__).resolve())
@@ -133,7 +168,7 @@ def run(uma, out, note):
             at.flush()
             require(uma.wait_rom(location)=='COM7','expected commissioned COM7')
             start = time.monotonic()
-            proc = subprocess.Popen(python+['authorized-L194'],cwd=out,stdout=receipt,stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(python + ['authorized', group], cwd=out, stdout=receipt, stderr=subprocess.STDOUT)
             note(f'SDK pid={proc.pid}')
             log = bytearray()
             while proc.poll() is None:
@@ -158,15 +193,10 @@ def main():
     if sys.argv[1:] == ['inspect']:
         sdk(uma, PACKAGE.read_bytes())
         return
-    require(sys.argv[1:] == ['authorized-L194'], 'explicit L194 required')
-    parent = Path.cwd().resolve().parent
-    root = board.ROOT/'artifacts/board_test/V2/P4_V2_0/V2.0.29/L194/tmp'
-    require(parent.parent == root and parent.name in ('R1','R2','R3','R4','R5') and Path.cwd().name == 'uma-flash',
-            'unregistered round')
-    require(json.loads((root/'oneclick.once.json').read_bytes())['mode']=='run' and
-            json.loads((parent/'uma-install.once.json').read_bytes())['sha256']==board.UMA_SHA and
-            (parent/'preflash.pass.json').is_file(), 'missing intent')
-    audit.persist_once(parent/'sdk-enable.once.json',dict(usb=board.UMA_USB, port='COM7', time_ns=time.time_ns()))
+    require(len(sys.argv) == 3 and sys.argv[1] == 'authorized', 'explicit SDK group required')
+    group = sys.argv[2]
+    parent = round_intent(Path.cwd(), group)
+    audit.persist_once(parent / 'sdk-enable.once.json', dict(archive=group, usb=board.UMA_USB, port='COM7', time_ns=time.time_ns()))
     sdk(uma, Path('verified.zip').read_bytes(), live=True)
 
 

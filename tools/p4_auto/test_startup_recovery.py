@@ -5,6 +5,23 @@ from unittest.mock import patch
 import startup_recovery as recovery
 
 
+class Remount(unittest.TestCase):
+    def test_fresh_ordered_events(self):
+        from unittest.mock import Mock
+        cap = Mock()
+        cap.wait.side_effect = [(None, None, i) for i in (9, 12, 14)]
+        self.assertEqual(recovery.wait_for_remount(cap, 6), 14)
+        self.assertEqual([c.args[:2] for c in cap.wait.call_args_list], [(4, 6), (4, 9), (4, 12)])
+        self.assertEqual(cap.guard.call_count, 3)
+
+    def test_no_ble_no_release(self):
+        from unittest.mock import Mock
+        cap = Mock()
+        cap.wait.side_effect = [(None, None, 9), (None, None, 12), TimeoutError()]
+        with self.assertRaises(TimeoutError):
+            recovery.wait_for_remount(cap, 6)
+
+
 class SplitStop(unittest.TestCase):
     out = recovery.board.ROOT / 'artifacts/board_test/V2/P4_V2_0/V2.0.29/L192/tmp/R1/ordered'
 
