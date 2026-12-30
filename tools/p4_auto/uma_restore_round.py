@@ -25,40 +25,55 @@ def verify_reference(source):
                       'L64 reference contents differ')
 
 
-def prepare(source, out, expected, adapters, *, allow_inventory_boot=True):
+def prepare(source, out, expected, adapters, *, allow_inventory_boot=True, timings=None):
+    seconds = {} if timings is None else timings
     Capture, storage, inventory, uma, usb, _ = adapters
-    uma.check_idle()
-    audit.require(uma.usb_state(board.UMA_USB) == 'normal', 'UMA runtime USB required')
+    with board.measure(seconds, 'initial_usb_and_idle'):
+        uma.check_idle()
+        audit.require(uma.usb_state(board.UMA_USB) == 'normal', 'UMA runtime USB required')
     with Capture() as cap:
         try:
-            time.sleep(4)
-            cap.guard()
-            cap.at(b'AT+CGMM', rb'^UMA503-V7$')
-            cap.at(b'AT+CFUN?', rb'^[+]CFUN: *1 *$')
-            count = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'preflash')
+            with board.measure(seconds, 'initial_observation'):
+                board.observe_initial_uart(cap)
+            with board.measure(seconds, 'initial_at'):
+                cap.at(b'AT+CGMM', rb'^UMA503-V7$')
+                cap.at(b'AT+CFUN?', rb'^[+]CFUN: *1 *$')
+            count = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'preflash', timings=seconds)
             if not usb(board.ATS_USB):
-                audit.require(allow_inventory_boot, 'awaiting MSC from original inventory boot')
-                audit.require(not usb(None), 'unexpected Actions USB device')
+                with board.measure(seconds, 'inventory_ats_boot'):
+                    audit.require(allow_inventory_boot, 'awaiting MSC from original inventory boot')
+                    audit.require(not usb(None), 'unexpected Actions USB device')
+                    cap.guard()
+                    audit.persist_once(out / 'inventory-ats.once.json', {'reason': 'show the safely ejected ATS MSC for preflash FAT readback'})
+                    # Preserve any old-peer fault seen only during the ATS restart.
+                    cap.fault_start = sys.maxsize
+                    idx = cap.authorized_send(4, b'dbg reboot')
+                    for marker in (board.VERSION.encode(), b'fs (/NOR:) init success', b'spi2_rc=0'):
+                        cap.wait(4, idx, re.escape(marker), 45)
+                    cap.guard()
+            with board.measure(seconds, 'fat_and_recording'):
+                volume, fat = wait_inventory(cap, usb, inventory, timings=seconds)
+                audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE,
+                              'FAT or original audio differs')
+                audit.persist_once(out / 'preflash-fat.json', fat)
                 cap.guard()
-                audit.persist_once(out / 'inventory-ats.once.json', {'reason': 'show the safely ejected ATS MSC for preflash FAT readback'})
-                # Preserve any old-peer fault seen only during the ATS restart.
-                cap.fault_start = sys.maxsize
-                idx = cap.authorized_send(4, b'dbg reboot')
-                for marker in (board.VERSION.encode(), b'fs (/NOR:) init success', b'spi2_rc=0'):
-                    cap.wait(4, idx, re.escape(marker), 45)
-                cap.guard()
-            volume, fat = wait_inventory(cap, usb, inventory)
-            audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE,
-                          'FAT or original audio differs')
-            audit.persist_once(out / 'preflash-fat.json', fat)
-            cap.guard()
         finally:
-            with (out / 'preflash-uart.tsv').open('xb') as stream:
-                stream.write(board.uart_bytes(cap.lines[:]))
-    audit.persist_once(out / 'preflash.pass.json', {'records': count, 'fat_entries': len(fat), 'source': source.name})
+            with board.measure(seconds, 'uart_archive'):
+                with (out / 'preflash-uart.tsv').open('xb') as stream:
+                    stream.write(board.uart_bytes(cap.lines[:]))
+    audit.persist_once(out / 'preflash.pass.json', {'records': count, 'fat_entries': len(fat), 'source': source.name,
+                                                   'timing_detail_seconds': seconds})
 
 
-def wait_inventory(cap, usb, inventory, timeout=25):
+def wait_inventory(cap, usb, inventory, timeout=25, *, timings=None):
+    seconds = {} if timings is None else timings
+    with board.measure(seconds, 'fat_volume_ready'):
+        volume = wait_inventory_volume(cap, usb, timeout)
+    with board.measure(seconds, 'fat_inventory_read'):
+        return volume, inventory(volume)
+
+
+def wait_inventory_volume(cap, usb, timeout):
     deadline = time.monotonic() + timeout
     while True:
         cap.guard()
@@ -73,7 +88,7 @@ def wait_inventory(cap, usb, inventory, timeout=25):
                     raise
             else:
                 if (volume / 'p4large35.m4a').is_file():
-                    return volume, inventory(volume)
+                    return volume
         audit.require(time.monotonic() < deadline, 'ATS MSC or original recording did not become ready')
         time.sleep(.25)
 

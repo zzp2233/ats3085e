@@ -132,15 +132,19 @@ def run(source, out, *, ats_write_ready=False):
         proof = json.loads((out.parent / 'ats-write-ready.json').read_bytes())
         audit.require(proof['version'] == board.VERSION and proof['nor'] and proof['spi'], 'ATS write startup required')
     audit.require(not any(out.rglob('*.once.json')), 'prior action intent exists')
-    expected = board.verify_source(source)
-    verify_reference(source)
-    original = audit.archived_status(audit.Evidence(source), board.VERSION, board.ATS_SHA, board.UMA_SHA)
+    details = {}
+    with board.measure(details, 'archive_reference'):
+        expected, original = board.source_receipts(source)
+        verify_reference(source)
     rom = decision(original['uma']['observed_usb'], False, False)
     audit.require(rom == 'freeze' and original['uma']['write'] == 'app-only-complete', 'original ROM receipt')
-    Capture, storage, inventory, uma, usb, eject = board.adapters(UMA)
-    uma.check_idle()
+    with board.measure(details, 'open_adapters_and_idle_check'):
+        Capture, storage, inventory, uma, usb, eject = board.adapters(UMA)
+        uma.check_idle()
     report = {'decision': 'freeze', 'historical_rom': rom, 'scenario': 'missing startup receipt in supplied input',
-              'writes': 0, 'stage': 'precheck', 'seconds': {}}
+              'writes': 0, 'stage': 'precheck', 'seconds': {}, 'timing_detail_seconds': details}
+    before_seconds = details['before'] = {}
+    after_seconds = details['after'] = {}
     start = tick = time.perf_counter()
 
     def step(name):
@@ -155,25 +159,28 @@ def run(source, out, *, ats_write_ready=False):
         cap.at(b'AT+CFUN?', rb'^[+]CFUN: *1 *$')
 
     def inventory_and_eject():
-        deadline = time.monotonic() + 15
-        while not usb(board.ATS_USB) and time.monotonic() < deadline:
-            cap.guard()
-            time.sleep(.2)
-        devices = usb(board.ATS_USB)
-        audit.require(len(devices) == 1 and devices == usb(None), 'unique ATS MSC required')
-        device, = devices
-        audit.require('PID_B00B' in device, 'expected ATS MSC')
-        volume = board.volume_path()
-        fat = inventory(volume)
-        audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE, 'FAT or recording differs')
-        audit.persist_once(out / 'pre-local-fat.json', fat)
-        cursor = len(cap.lines)
-        eject(device)
-        deadline = time.monotonic() + 12
-        while usb(board.ATS_USB):
-            audit.require(time.monotonic() < deadline, 'MSC still present')
-            time.sleep(.2)
-        audit.persist_once(out / 'msc-exit.json', {'present': False})
+        with board.measure(details, 'pre_local_msc_ready'):
+            deadline = time.monotonic() + 15
+            while not usb(board.ATS_USB) and time.monotonic() < deadline:
+                cap.guard()
+                time.sleep(.2)
+            devices = usb(board.ATS_USB)
+            audit.require(len(devices) == 1 and devices == usb(None), 'unique ATS MSC required')
+            device, = devices
+            audit.require('PID_B00B' in device, 'expected ATS MSC')
+        with board.measure(details, 'pre_local_fat_and_recording'):
+            volume = board.volume_path()
+            fat = inventory(volume)
+            audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE, 'FAT or recording differs')
+            audit.persist_once(out / 'pre-local-fat.json', fat)
+        with board.measure(details, 'pre_local_msc_eject'):
+            cursor = len(cap.lines)
+            eject(device)
+            deadline = time.monotonic() + 12
+            while usb(board.ATS_USB):
+                audit.require(time.monotonic() < deadline, 'MSC still present')
+                time.sleep(.2)
+            audit.persist_once(out / 'msc-exit.json', {'present': False})
         return cursor
 
     audit.persist_once(out / 'recovery.once.json', {'time_ns': time.time_ns(), 'scenario': report['scenario']})
@@ -183,11 +190,12 @@ def run(source, out, *, ats_write_ready=False):
         audit.require(state == 'normal', 'normal USB required for AT recovery')
         with Capture() as cap:
             try:
-                time.sleep(4)
-                cap.guard()
-                runtime(cap)
+                with board.measure(before_seconds, 'initial_observation'):
+                    board.observe_initial_uart(cap)
+                with board.measure(before_seconds, 'initial_at'):
+                    runtime(cap)
                 report['branch'] = decision(state, True, False)
-                report['records'] = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'before')
+                report['records'] = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'before', timings=before_seconds)
                 step('ats-first')
                 if not ats_write_ready:
                     devices = usb(board.ATS_USB)
@@ -226,27 +234,32 @@ def run(source, out, *, ats_write_ready=False):
                     audit.require(not usb(board.ATS_USB), 'MSC returned before local transfer')
                     audit.persist_once(out / 'remount-ready.json', {'start': cursor, 'end': end})
                 step('local-once')
-                idx = board.send_once(cap, out, b'app p4local')
-                _, terminal, _ = cap.wait(4, idx, rb'W52 LOCAL ret=-?[0-9]+ (?:PASS|FAIL)', 95)
+                with board.measure(details, 'local_command_to_terminal'):
+                    idx = board.send_once(cap, out, b'app p4local')
+                    _, terminal, _ = cap.wait(4, idx, rb'W52 LOCAL ret=-?[0-9]+ (?:PASS|FAIL)', 95)
                 if terminal.data != b'W52 LOCAL ret=0 PASS':
                     with (out / 'local-uart.tsv').open('xb') as stream:
                         stream.write(board.uart_bytes(cap.lines[idx:]))
                     raise ValueError('local transfer failed: ' + terminal.data.decode('ascii', 'replace'))
-                time.sleep(12)
+                with board.measure(details, 'post_terminal_observation'):
+                    time.sleep(12)
                 cap.guard()
-                raw = board.uart_bytes(cap.lines[idx:])
-                with (out / 'local-uart.tsv').open('xb') as stream:
-                    stream.write(raw)
-                report['local'] = replay_transfer(raw)
+                with board.measure(details, 'local_uart_archive_and_replay'):
+                    raw = board.uart_bytes(cap.lines[idx:])
+                    with (out / 'local-uart.tsv').open('xb') as stream:
+                        stream.write(raw)
+                    report['local'] = replay_transfer(raw)
                 step('post-local')
-                board.inspect_board(cap, storage, FIRMWARE, expected, out, 'after')
-                runtime(cap)
-                audit.require(not usb(board.ATS_USB) and uma.usb_state(board.UMA_USB) == 'normal', 'final USB state')
+                board.inspect_board(cap, storage, FIRMWARE, expected, out, 'after', timings=after_seconds)
+                with board.measure(after_seconds, 'final_at_and_usb'):
+                    runtime(cap)
+                    audit.require(not usb(board.ATS_USB) and uma.usb_state(board.UMA_USB) == 'normal', 'final USB state')
                 cap.guard()
                 report['decision'] = 'accepted'
             finally:
-                with (out / 'board-uart.tsv').open('xb') as stream:
-                    stream.write(board.uart_bytes(cap.lines[:]))
+                with board.measure(details, 'board_uart_archive'):
+                    with (out / 'board-uart.tsv').open('xb') as stream:
+                        stream.write(board.uart_bytes(cap.lines[:]))
     except (OSError, RuntimeError, ValueError, KeyError, AssertionError, KeyboardInterrupt) as exc:
         report['reason'] = str(exc) or type(exc).__name__
     report['seconds'][report['stage']] = round(time.perf_counter()-tick, 6)

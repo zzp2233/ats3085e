@@ -5,6 +5,7 @@ import json
 import re
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import local_accept as audit
@@ -20,12 +21,63 @@ ACTIONS = {b'dbg reboot': (4, 'ats-boot'), b'AT+CFUN=1,1': (5, 'uma-boot'), b'ap
 
 
 def verify_source(archive):
+    return source_receipts(archive)[0]
+
+
+def source_receipts(archive):
     evidence = audit.Evidence(archive)
     report = audit.archived_status(evidence, VERSION, ATS_SHA, UMA_SHA)
     audit.require(report['uma']['write'] == 'app-only-complete' and report['ats']['boot'] == 'ready', 'original writer receipts')
     base = 'protection/after-ats/'
-    return (evidence.read(base + 'journal.bin'), audit.effective_values(evidence.read(base + 'user.bin')),
-            evidence.obj(base + 'fat.json'))
+    protected = (evidence.read(base + 'journal.bin'), audit.effective_values(evidence.read(base + 'user.bin')),
+                 evidence.obj(base + 'fat.json'))
+    return protected, report
+
+
+@contextmanager
+def measure(seconds, label):
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        seconds[label] = round(time.perf_counter() - start, 6)
+
+
+class CaptureGuard:
+    """Check each append-only UART row once per applicable guard window."""
+
+    def __init__(self):
+        self.activity_end = 0
+        self.fault_start = None
+        self.fault_end = 0
+
+    def check(self, lines, fault_start):
+        end = len(lines)
+        audit.require(not any(audit.ACTIVITY.search(row.data) for row in lines[self.activity_end:end]),
+                      'unexpected P4 business activity')
+        self.activity_end = end
+        start = max(fault_start, self.fault_end) if self.fault_start == fault_start else fault_start
+        audit.require(not any(audit.SPI_FAULT.search(row.data) for row in lines[start:end]),
+                      'SPI fault in active window')
+        self.fault_start = fault_start
+        self.fault_end = end
+
+
+def observe_initial_uart(cap, timeout=4):
+    """Wait for traffic from both boards or the original observation deadline."""
+    deadline = time.monotonic() + timeout
+    observed = set()
+    cursor = 0
+    with cap.cv:
+        while True:
+            cap.guard()
+            end = len(cap.lines)
+            observed.update(row.port for row in cap.lines[cursor:end] if row.data.strip())
+            cursor = end
+            left = deadline - time.monotonic()
+            if {4, 6} <= observed or left <= 0:
+                return
+            cap.cv.wait(left)
 
 
 def safe_read(port, command):
@@ -61,10 +113,17 @@ def adapters(uma_root):
     class GuardedCapture(Capture):
         fault_start = 0
 
+        def __init__(self):
+            super().__init__()
+            self.checks = CaptureGuard()
+
+        def __enter__(self):
+            self.checks = CaptureGuard()
+            return super().__enter__()
+
         def guard(self):
             audit.require(not self.error, 'serial reader failed')
-            audit.require(not any(audit.ACTIVITY.search(row.data) for row in self.lines), 'unexpected P4 business activity')
-            audit.require(not any(audit.SPI_FAULT.search(row.data) for row in self.lines[self.fault_start:]), 'SPI fault in active window')
+            self.checks.check(self.lines, self.fault_start)
 
         def send(self, port, command):
             self.guard()
@@ -98,20 +157,25 @@ def uart_bytes(lines):
                     for row in lines)
 
 
-def inspect_board(cap, storage, fw, expected, out, tag):
+def inspect_board(cap, storage, fw, expected, out, tag, *, timings=None):
+    seconds = {} if timings is None else timings
     log, values, _ = expected
-    app = (fw / 'ota_firmware/app.bin').read_bytes()
-    for offset in (0, len(app)//1024*512, (len(app)-1)//512*512):
-        ref = app[offset:offset+512]
-        audit.require(storage.page(cap, 0x24000 + offset)[:len(ref)] == ref, 'ATS APP sample mismatch')
-    param = (fw / 'bin/param.bin').read_bytes()
-    audit.require(storage.page(cap, 0x1000) + storage.page(cap, 0x1200) == param, 'ATS parameter mismatch')
-    live_values = storage.snapshot(cap, out / (tag + '-user.bin'))
-    live_log = storage.journal(cap)
-    with (out / (tag + '-journal.bin')).open('xb') as stream:
-        stream.write(live_log)
-    audit.require(live_values == values and live_log == log, 'protected storage differs')
-    return audit.journal_state(live_log, live_values)[0]
+    with measure(seconds, 'app_and_parameters'):
+        app = (fw / 'ota_firmware/app.bin').read_bytes()
+        for offset in (0, len(app)//1024*512, (len(app)-1)//512*512):
+            ref = app[offset:offset+512]
+            audit.require(storage.page(cap, 0x24000 + offset)[:len(ref)] == ref, 'ATS APP sample mismatch')
+        param = (fw / 'bin/param.bin').read_bytes()
+        audit.require(storage.page(cap, 0x1000) + storage.page(cap, 0x1200) == param, 'ATS parameter mismatch')
+    with measure(seconds, 'nvram_double_read'):
+        live_values = storage.snapshot(cap, out / (tag + '-user.bin'))
+    with measure(seconds, 'journal_read'):
+        live_log = storage.journal(cap)
+    with measure(seconds, 'journal_archive_and_compare'):
+        with (out / (tag + '-journal.bin')).open('xb') as stream:
+            stream.write(live_log)
+        audit.require(live_values == values and live_log == log, 'protected storage differs')
+        return audit.journal_state(live_log, live_values)[0]
 
 
 def run(args):

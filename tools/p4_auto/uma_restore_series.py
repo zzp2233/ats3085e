@@ -53,11 +53,12 @@ def run_round(source, folder, expected, adapters, resume, *, progress=lambda sta
     uma = adapters[3]
     start = time.monotonic()
     timings = {}
+    details = {}
     if resume:
         audit.require(resume_allowed(folder), 'existing action or incomplete pre-write evidence')
     else:
         progress('preflight')
-        prepare(source, folder, expected, adapters)
+        prepare(source, folder, expected, adapters, timings=details.setdefault('preflash', {}))
         timings['preflight'] = time.monotonic() - start
         tick = time.monotonic()
         progress('writer')
@@ -67,9 +68,10 @@ def run_round(source, folder, expected, adapters, resume, *, progress=lambda sta
             print(f'{folder.name} writer stopped: {exc}', flush=True)
         timings['write_and_auto_start'] = time.monotonic() - tick
     progress('write-receipt')
-    uma.check_idle()
-    auto = write_receipt(folder, uma)
-    usb_state = uma.usb_state(board.UMA_USB)
+    with board.measure(details, 'write_receipt_and_usb'):
+        uma.check_idle()
+        auto = write_receipt(folder, uma)
+        usb_state = uma.usb_state(board.UMA_USB)
     if usb_state != 'normal':
         decision = dict(decision='freeze', stage='after-confirmed-write', observed_usb=usb_state,
                         write='app-only-complete', downloader_auto_start=auto,
@@ -83,8 +85,9 @@ def run_round(source, folder, expected, adapters, resume, *, progress=lambda sta
     audit.require(recovery.run(source, folder / 'ordered') == 0, 'ordered acceptance failed; inspect original receipts')
     timings['ordered_acceptance'] = time.monotonic() - tick
     evidence = load(folder / 'ordered/recovery-report.json')
+    details['ordered'] = evidence.get('timing_detail_seconds', {})
     result = dict(decision='accepted', round=folder.name, downloader_auto_start=auto, resumed=resume, local=evidence['local'],
-                  seconds=timings, invocation_seconds=time.monotonic() - start)
+                  seconds=timings, timing_detail_seconds=details, invocation_seconds=time.monotonic() - start)
     audit.persist_once(folder / 'round-result.json', result)
     progress('round-replay')
     return replay_round(folder, uma)
