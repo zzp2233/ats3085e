@@ -15,12 +15,16 @@ def load(path):
 
 
 def write_receipt(folder, uma):
-    audit.require(load(folder / 'uma-install.once.json')['sha256'] == board.UMA_SHA, 'APP_ONLY intent identity')
+    intent = load(folder / 'uma-install.once.json')
+    audit.require(intent['sha256'] == board.UMA_SHA and intent['mode'] == 'APP_ONLY', 'APP_ONLY intent identity')
     flash = folder / 'uma-flash'
     session = (flash / 'session.log').read_bytes()
-    audit.require(b' adownload rc=0' in session or b'adownload rc=0' in session.splitlines(), 'original downloader exit missing')
+    sdk = (folder/'sdk-enable.once.json').is_file()
+    key = b'aboot SDK rc=0' if sdk else b'adownload rc=0'
+    audit.require(session.splitlines().count(key) == 1, 'original downloader exit missing or ambiguous')
     uma.check_receipt((flash / 'adownload.log').read_bytes(), 'COM7')
-    return b'PASS: APP_ONLY download and reboot' in session and b'EXIT=0' in session
+    return (b'PASS: APP_ONLY download and reboot' in session and b'EXIT=0' in session
+            and b'One AT+CFUN=1,1 reset' not in session and b'Boot verified via AT recovery' not in session)
 
 
 def replay_round(folder, uma):
@@ -45,21 +49,24 @@ def resume_allowed(folder):
         path.name != 'path-check.json' for path in ordered.iterdir())
 
 
-def run_round(source, folder, expected, adapters, resume):
+def run_round(source, folder, expected, adapters, resume, *, progress=lambda stage: None, require_auto=False):
     uma = adapters[3]
     start = time.monotonic()
     timings = {}
     if resume:
         audit.require(resume_allowed(folder), 'existing action or incomplete pre-write evidence')
     else:
+        progress('preflight')
         prepare(source, folder, expected, adapters)
         timings['preflight'] = time.monotonic() - start
         tick = time.monotonic()
+        progress('writer')
         try:
-            writer(uma, folder)
+            writer(uma, folder, use_sdk=require_auto)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f'{folder.name} writer stopped: {exc}', flush=True)
         timings['write_and_auto_start'] = time.monotonic() - tick
+    progress('write-receipt')
     uma.check_idle()
     auto = write_receipt(folder, uma)
     usb_state = uma.usb_state(board.UMA_USB)
@@ -69,13 +76,17 @@ def run_round(source, folder, expected, adapters, resume):
                         seconds=timings, invocation_seconds=time.monotonic() - start)
         audit.persist_once(folder / 'freeze-after-write.json', decision)
         raise ValueError('UMA runtime USB unavailable after original write; freeze')
+    if require_auto and not resume:
+        audit.require(auto, 'confirmed APP write without downloader auto-start proof; freeze for independent review')
     tick = time.monotonic()
+    progress('ordered-start')
     audit.require(recovery.run(source, folder / 'ordered') == 0, 'ordered acceptance failed; inspect original receipts')
     timings['ordered_acceptance'] = time.monotonic() - tick
     evidence = load(folder / 'ordered/recovery-report.json')
     result = dict(decision='accepted', round=folder.name, downloader_auto_start=auto, resumed=resume, local=evidence['local'],
                   seconds=timings, invocation_seconds=time.monotonic() - start)
     audit.persist_once(folder / 'round-result.json', result)
+    progress('round-replay')
     return replay_round(folder, uma)
 
 

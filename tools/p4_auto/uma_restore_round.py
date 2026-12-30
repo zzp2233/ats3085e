@@ -78,7 +78,7 @@ def wait_inventory(cap, usb, inventory, timeout=25):
         time.sleep(.25)
 
 
-def writer(uma, out):
+def writer(uma, out, *, use_sdk=False):
     uma.validate(PACKAGE.read_bytes(), board.UMA_SHA)
     audit.require((out / 'preflash.pass.json').is_file(), 'preflight required')
     dest = out / 'uma-flash'
@@ -89,8 +89,12 @@ def writer(uma, out):
             print(msg, file=stream, flush=True)
             print(msg, flush=True)
         try:
-            uma.run(SimpleNamespace(zip=PACKAGE, sha256=board.UMA_SHA, at='COM5', log='COM6', tool=uma.TOOL,
-                                    check=False), dest, note)
+            if use_sdk:
+                import uma_sdk
+                uma_sdk.run(uma, dest, note)
+            else:
+                uma.run(SimpleNamespace(zip=PACKAGE, sha256=board.UMA_SHA, at='COM5', log='COM6', tool=uma.TOOL,
+                                        check=False), dest, note)
         except BaseException:
             note('EXIT=1')
             raise
