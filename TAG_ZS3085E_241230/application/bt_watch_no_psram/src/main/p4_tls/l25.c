@@ -36,10 +36,10 @@ static int step(struct p4_l25_port *p, const unsigned char *src, unsigned n)
     Request q = {PAIR_ID, PROTO, p->run, p->gen, p->id, p->seq + 1, n ? X_ARM : X_POLL,
                  link25.ack, n ? link25.taken : 0, n, p->win, p->remote, p->ip, p->port, 0};
     if (n) {
-        memset(link25.slots, 0, sizeof link25.slots);
         for (unsigned k = 0; k < 10; k++) {
             unsigned off = small209(n, k * 480), len = small209(n - off, 480);
             unsigned char *slot = link25.slots[k];
+            if (len < 480) memset(slot + 16 + len, 0, 480 - len);
             memcpy(slot + 16, src + off, len);
             sfile_frame(slot, SFILE_MASTER, X_DATA, p->gen, q.off + off, p->id, len);
             sfile10_stamp(slot, q.off + 1, 10, k);
