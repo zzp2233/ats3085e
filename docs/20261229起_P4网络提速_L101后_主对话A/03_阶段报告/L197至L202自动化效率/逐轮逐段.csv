@@ -1,0 +1,246 @@
+﻿轮次,基线事务,候选事务,层级,设备侧指标,报告字段,基线秒,候选秒,候选减基线秒,变化百分比
+R1,352598329,357503785,整轮,单轮流程,invocation_seconds,140.18699999997625,131.875,-8.311999999976251,-5.929223109116865
+R2,354803897,352371110,整轮,单轮流程,invocation_seconds,141.98399999999674,130.56300000002375,-11.420999999972992,-8.043864097344246
+R3,354824289,354477189,整轮,单轮流程,invocation_seconds,139.125,131.329000000027,-7.795999999972992,-5.6035938903669305
+R4,357974847,354497886,整轮,单轮流程,invocation_seconds,141.18700000003446,135.03099999995902,-6.156000000075437,-4.360174803681596
+R5,358014879,354529732,整轮,单轮流程,invocation_seconds,140.03099999995902,129.59400000004098,-10.436999999918044,-7.453349615385949
+R1,352598329,357503785,主项,写入前保护检查,seconds.preflight,35.875,33.54700000002049,-2.327999999979511,-6.489198606214664
+R2,354803897,352371110,主项,写入前保护检查,seconds.preflight,37.43800000002375,32.14100000000326,-5.297000000020489,-14.148725893522968
+R3,354824289,354477189,主项,写入前保护检查,seconds.preflight,36.76600000000326,32.45400000002701,-4.311999999976251,-11.728227166338108
+R4,357974847,354497886,主项,写入前保护检查,seconds.preflight,37.03100000001723,36.93799999996554,-0.0930000000516884,-0.25114093611202815
+R5,358014879,354529732,主项,写入前保护检查,seconds.preflight,36.26499999995576,31.98399999999674,-4.280999999959022,-11.80477043971941
+R1,352598329,357503785,主项,写入与自动启动,seconds.write_and_auto_start,15.28100000001723,14.96799999999348,-0.3130000000237487,-2.0482952687873555
+R2,354803897,352371110,主项,写入与自动启动,seconds.write_and_auto_start,15.34299999999348,14.797000000020489,-0.5459999999729916,-3.5586260833815007
+R3,354824289,354477189,主项,写入与自动启动,seconds.write_and_auto_start,14.875,14.84299999999348,-0.03200000000651926,-0.21512605046399502
+R4,357974847,354497886,主项,写入与自动启动,seconds.write_and_auto_start,15.702999999979511,14.922000000020489,-0.7809999999590218,-4.973571928676309
+R5,358014879,354529732,主项,写入与自动启动,seconds.write_and_auto_start,15.03200000000652,14.860000000044238,-0.17199999996228144,-1.1442256516911047
+R1,352598329,357503785,主项,顺序验收,seconds.ordered_acceptance,87.98399999999674,82.40700000000652,-5.576999999990221,-6.338652482258624
+R2,354803897,352371110,主项,顺序验收,seconds.ordered_acceptance,87.95299999997951,82.61000000004424,-5.342999999935273,-6.074835423392628
+R3,354824289,354477189,主项,顺序验收,seconds.ordered_acceptance,86.375,83.03200000000652,-3.3429999999934807,-3.870332850933118
+R4,357974847,354497886,主项,顺序验收,seconds.ordered_acceptance,87.40600000001723,82.21799999999348,-5.188000000023749,-5.935519300760504
+R5,358014879,354529732,主项,顺序验收,seconds.ordered_acceptance,87.73399999999674,81.79700000002049,-5.936999999976251,-6.767045843089876
+R1,352598329,357503785,子项,下载器写入,vendor_write_seconds,1.472,1.478,0.006000000000000005,0.4076086956521743
+R2,354803897,352371110,子项,下载器写入,vendor_write_seconds,1.485,1.477,-0.008000000000000007,-0.5387205387205392
+R3,354824289,354477189,子项,下载器写入,vendor_write_seconds,1.475,1.48,0.004999999999999893,0.3389830508474504
+R4,357974847,354497886,子项,下载器写入,vendor_write_seconds,1.478,1.475,-0.0029999999999998916,-0.20297699594045276
+R5,358014879,354529732,子项,下载器写入,vendor_write_seconds,1.467,1.492,0.02499999999999991,1.7041581458759312
+R1,352598329,357503785,子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,11.797,11.922,0.125,1.059591421547851
+R2,354803897,352371110,子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,11.985,11.828,-0.15700000000000003,-1.3099707968293703
+R3,354824289,354477189,子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,11.844,11.844,0.0,0.0
+R4,357974847,354497886,子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,12.547,11.969,-0.5780000000000012,-4.606678887383447
+R5,358014879,354529732,子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,11.828,11.859,0.031000000000000583,0.26208995603652846
+R1,352598329,357503785,子项,SDK 收尾等待,sdk_drain_seconds,2.297,2.297,0.0,0.0
+R2,354803897,352371110,子项,SDK 收尾等待,sdk_drain_seconds,2.313,2.297,-0.016000000000000014,-0.6917423259835717
+R3,354824289,354477189,子项,SDK 收尾等待,sdk_drain_seconds,2.297,2.297,0.0,0.0
+R4,357974847,354497886,子项,SDK 收尾等待,sdk_drain_seconds,2.313,2.312,-0.001000000000000334,-0.04323389537398763
+R5,358014879,354529732,子项,SDK 收尾等待,sdk_drain_seconds,2.297,2.297,0.0,0.0
+R1,352598329,357503785,子项,顺序验收预检,ordered_seconds.precheck,15.83061,12.567961,-3.2626489999999997,-20.60974908736934
+R2,354803897,352371110,子项,顺序验收预检,ordered_seconds.precheck,16.009911,12.528459,-3.481451999999999,-21.745604956829553
+R3,354824289,354477189,子项,顺序验收预检,ordered_seconds.precheck,16.109845,12.847408,-3.2624370000000003,-20.251200430544184
+R4,357974847,354497886,子项,顺序验收预检,ordered_seconds.precheck,15.871484,12.996503,-2.874981,-18.114128458309256
+R5,358014879,354529732,子项,顺序验收预检,ordered_seconds.precheck,15.960897,12.866886,-3.094011,-19.38494434241384
+R1,352598329,357503785,子项,ATS 先启动,ordered_seconds.ats-first,1.306948,1.295422,-0.011525999999999925,-0.8819019578437647
+R2,354803897,352371110,子项,ATS 先启动,ordered_seconds.ats-first,0.994127,1.317951,0.3238240000000001,32.5737053716477
+R3,354824289,354477189,子项,ATS 先启动,ordered_seconds.ats-first,1.324394,1.317363,-0.0070310000000000095,-0.5308843138824254
+R4,357974847,354497886,子项,ATS 先启动,ordered_seconds.ats-first,1.336847,1.284934,-0.051912999999999876,-3.8832416873434195
+R5,358014879,354529732,子项,ATS 先启动,ordered_seconds.ats-first,1.315806,1.300413,-0.01539299999999999,-1.169853306642468
+R1,352598329,357503785,子项,UMA 后启动,ordered_seconds.uma-second,6.283554,6.358902,0.07534799999999997,1.1991303011003005
+R2,354803897,352371110,子项,UMA 后启动,ordered_seconds.uma-second,6.301245,6.278944,-0.022300999999999682,-0.35391418679958775
+R3,354824289,354477189,子项,UMA 后启动,ordered_seconds.uma-second,6.279133,6.27854,-0.0005930000000002877,-0.009443978969712661
+R4,357974847,354497886,子项,UMA 后启动,ordered_seconds.uma-second,6.339766,6.2915,-0.04826599999999992,-0.7613214746411764
+R5,358014879,354529732,子项,UMA 后启动,ordered_seconds.uma-second,6.303292,6.284085,-0.019206999999999752,-0.30471379082548855
+R1,352598329,357503785,子项,ATS 重新挂载,ordered_seconds.ats-remount,0.52672,0.548626,0.02190599999999998,4.15894592952612
+R2,354803897,352371110,子项,ATS 重新挂载,ordered_seconds.ats-remount,0.561036,0.517005,-0.04403099999999993,-7.848159476397225
+R3,354824289,354477189,子项,ATS 重新挂载,ordered_seconds.ats-remount,0.583876,0.564902,-0.018973999999999935,-3.2496625995930537
+R4,357974847,354497886,子项,ATS 重新挂载,ordered_seconds.ats-remount,0.600588,0.557707,-0.04288100000000006,-7.139836293765452
+R5,358014879,354529732,子项,ATS 重新挂载,ordered_seconds.ats-remount,0.606796,0.566437,-0.040359000000000034,-6.651164477023585
+R1,352598329,357503785,子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,3.349733,3.409638,0.0599050000000001,1.7883514895067785
+R2,354803897,352371110,子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,3.361965,3.361809,-0.000156000000000045,-0.0046401434875153365
+R3,354824289,354477189,子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,3.359854,3.382917,0.023063000000000056,0.6864286364824203
+R4,357974847,354497886,子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,3.388482,3.37765,-0.010832000000000175,-0.31967116838750137
+R5,358014879,354529732,子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,3.421541,3.371552,-0.04998900000000006,-1.461008358514484
+R1,352598329,357503785,子项,本地传输与观察,ordered_seconds.local-once,31.842466,31.745668,-0.09679800000000327,-0.30399027512505866
+R2,354803897,352371110,子项,本地传输与观察,ordered_seconds.local-once,31.727619,31.790463,0.06284399999999835,0.19807348291719698
+R3,354824289,354477189,子项,本地传输与观察,ordered_seconds.local-once,31.749802,31.907828,0.15802599999999956,0.49772278894841476
+R4,357974847,354497886,子项,本地传输与观察,ordered_seconds.local-once,31.513381,31.648935,0.13555400000000262,0.4301474348309457
+R5,358014879,354529732,子项,本地传输与观察,ordered_seconds.local-once,31.724359,31.673031,-0.05132799999999804,-0.1617936551531208
+R1,352598329,357503785,子项,传输后保护读回,ordered_seconds.post-local,27.76496,25.270307,-2.4946529999999996,-8.984896790775133
+R2,354803897,352371110,子项,传输后保护读回,ordered_seconds.post-local,27.843872,25.726827,-2.117045000000001,-7.603270838193772
+R3,354824289,354477189,子项,传输后保护读回,ordered_seconds.post-local,25.916402,25.742484,-0.17391800000000046,-0.6710730910872599
+R4,357974847,354497886,子项,传输后保护读回,ordered_seconds.post-local,27.384954,25.056189,-2.3287650000000006,-8.503811983763057
+R5,358014879,354529732,子项,传输后保护读回,ordered_seconds.post-local,27.393671,24.702385,-2.6912860000000016,-9.824480990517852
+R1,352598329,357503785,明细,本地命令回显至通过,local.uart_echo_to_pass_ns,19.7928955,19.7089528,-0.08394270000000148,-0.4241052048195853
+R2,354803897,352371110,明细,本地命令回显至通过,local.uart_echo_to_pass_ns,19.6867358,19.7718917,0.08515590000000017,0.43255469502465804
+R3,354824289,354477189,明细,本地命令回显至通过,local.uart_echo_to_pass_ns,19.7101966,19.8837849,0.1735882999999987,0.8807030367216058
+R4,357974847,354497886,明细,本地命令回显至通过,local.uart_echo_to_pass_ns,19.4795838,19.6288968,0.14931299999999936,0.7665102167121217
+R5,358014879,354529732,明细,本地命令回显至通过,local.uart_echo_to_pass_ns,19.6861982,19.6450255,-0.04117270000000062,-0.2091450039347903
+R1,352598329,357503785,明细,终态至串口采集结束,local.post_terminal_ns,11.8605566,12.0072648,0.14670819999999907,1.236941949250502
+R2,354803897,352371110,明细,终态至串口采集结束,local.post_terminal_ns,11.8991734,11.898172,-0.001001399999999819,-0.008415710624065861
+R3,354824289,354477189,明细,终态至串口采集结束,local.post_terminal_ns,11.8734104,11.9340226,0.06061220000000134,0.5104868606243186
+R4,357974847,354497886,明细,终态至串口采集结束,local.post_terminal_ns,12.004043,11.971502,-0.03254100000000015,-0.271083667394395
+R5,358014879,354529732,明细,终态至串口采集结束,local.post_terminal_ns,11.7956294,11.9552912,0.1596618000000003,1.3535674493130507
+R1,352598329,357503785,明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,,0.953061,,
+R2,354803897,352371110,明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,,1.004236,,
+R3,354824289,354477189,明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,,1.011685,,
+R4,357974847,354497886,明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,,0.959724,,
+R5,358014879,354529732,明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,,0.940867,,
+R1,352598329,357503785,明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,,0.99405,,
+R2,354803897,352371110,明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,,1.038556,,
+R3,354824289,354477189,明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,,1.179102,,
+R4,357974847,354497886,明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,,0.98519,,
+R5,358014879,354529732,明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,,0.985218,,
+R1,352598329,357503785,明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,,0.865877,,
+R2,354803897,352371110,明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,,0.355062,,
+R3,354824289,354477189,明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,,0.380629,,
+R4,357974847,354497886,明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,,0.365073,,
+R5,358014879,354529732,明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,,0.301104,,
+R1,352598329,357503785,明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,,0.009419,,
+R2,354803897,352371110,明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,,0.009456,,
+R3,354824289,354477189,明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,,0.009333,,
+R4,357974847,354497886,明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,,0.008954,,
+R5,358014879,354529732,明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,,0.008936,,
+R1,352598329,357503785,明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,,0.740184,,
+R2,354803897,352371110,明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,,0.631475,,
+R3,354824289,354477189,明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,,0.63573,,
+R4,357974847,354497886,明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,,0.720512,,
+R5,358014879,354529732,明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,,0.646634,,
+R1,352598329,357503785,明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,,20.249826,,
+R2,354803897,352371110,明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,,19.525929,,
+R3,354824289,354477189,明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,,19.553002,,
+R4,357974847,354497886,明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,,24.374561,,
+R5,358014879,354529732,明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,,19.797218,,
+R1,352598329,357503785,明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,,0.000944,,
+R2,354803897,352371110,明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,,0.002316,,
+R3,354824289,354477189,明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,,0.001449,,
+R4,357974847,354497886,明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,,0.001869,,
+R5,358014879,354529732,明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,,0.000994,,
+R1,352598329,357503785,明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,,4.772894,,
+R2,354803897,352371110,明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,,4.670655,,
+R3,354824289,354477189,明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,,4.799992,,
+R4,357974847,354497886,明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,,4.606717,,
+R5,358014879,354529732,明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,,4.354528,,
+R1,352598329,357503785,明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,,0.708907,,
+R2,354803897,352371110,明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,,0.70836,,
+R3,354824289,354477189,明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,,0.707565,,
+R4,357974847,354497886,明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,,0.704633,,
+R5,358014879,354529732,明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,,0.703877,,
+R1,352598329,357503785,明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,,4.955949,,
+R2,354803897,352371110,明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,,4.939262,,
+R3,354824289,354477189,明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,,4.945015,,
+R4,357974847,354497886,明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,,4.948777,,
+R5,358014879,354529732,明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,,4.949955,,
+R1,352598329,357503785,明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,,3.091383,,
+R2,354803897,352371110,明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,,3.084476,,
+R3,354824289,354477189,明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,,3.091559,,
+R4,357974847,354497886,明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,,3.091648,,
+R5,358014879,354529732,明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,,3.093107,,
+R1,352598329,357503785,明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,,1.863094,,
+R2,354803897,352371110,明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,,1.853529,,
+R3,354824289,354477189,明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,,1.85128,,
+R4,357974847,354497886,明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,,1.855856,,
+R5,358014879,354529732,明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,,1.855458,,
+R1,352598329,357503785,明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,,0.009901,,
+R2,354803897,352371110,明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,,0.013991,,
+R3,354824289,354477189,明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,,0.009471,,
+R4,357974847,354497886,明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,,0.009287,,
+R5,358014879,354529732,明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,,0.009538,,
+R1,352598329,357503785,明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,,0.009082,,
+R2,354803897,352371110,明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,,0.008902,,
+R3,354824289,354477189,明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,,0.009286,,
+R4,357974847,354497886,明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,,0.008902,,
+R5,358014879,354529732,明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,,0.00957,,
+R1,352598329,357503785,明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,,0.585239,,
+R2,354803897,352371110,明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,,0.65996,,
+R3,354824289,354477189,明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,,0.756833,,
+R4,357974847,354497886,明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,,0.786365,,
+R5,358014879,354529732,明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,,0.769329,,
+R1,352598329,357503785,明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,,0.300723,,
+R2,354803897,352371110,明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,,0.29757,,
+R3,354824289,354477189,明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,,0.304165,,
+R4,357974847,354497886,明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,,0.366705,,
+R5,358014879,354529732,明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,,0.305905,,
+R1,352598329,357503785,明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,,9.605408,,
+R2,354803897,352371110,明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,,9.416054,,
+R3,354824289,354477189,明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,,9.708922,,
+R4,357974847,354497886,明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,,9.636874,,
+R5,358014879,354529732,明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,,9.708853,,
+R1,352598329,357503785,明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,,0.001137,,
+R2,354803897,352371110,明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,,0.00093,,
+R3,354824289,354477189,明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,,0.001171,,
+R4,357974847,354497886,明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,,0.002329,,
+R5,358014879,354529732,明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,,0.00177,,
+R1,352598329,357503785,明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,,2.037916,,
+R2,354803897,352371110,明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,,2.117626,,
+R3,354824289,354477189,明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,,2.040924,,
+R4,357974847,354497886,明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,,2.167037,,
+R5,358014879,354529732,明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,,2.044291,,
+R1,352598329,357503785,明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,,0.595032,,
+R2,354803897,352371110,明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,,0.566189,,
+R3,354824289,354477189,明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,,0.796644,,
+R4,357974847,354497886,明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,,0.707978,,
+R5,358014879,354529732,明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,,0.48895,,
+R1,352598329,357503785,明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,,19.877974,,
+R2,354803897,352371110,明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,,20.23628,,
+R3,354824289,354477189,明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,,19.986365,,
+R4,357974847,354497886,明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,,19.379079,,
+R5,358014879,354529732,明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,,19.131204,,
+R1,352598329,357503785,明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,,0.002482,,
+R2,354803897,352371110,明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,,0.002093,,
+R3,354824289,354477189,明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,,0.00167,,
+R4,357974847,354497886,明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,,0.002655,,
+R5,358014879,354529732,明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,,0.002272,,
+R1,352598329,357503785,明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,,4.569197,,
+R2,354803897,352371110,明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,,4.694478,,
+R3,354824289,354477189,明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,,4.715146,,
+R4,357974847,354497886,明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,,4.70815,,
+R5,358014879,354529732,明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,,4.850108,,
+R1,352598329,357503785,明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,,0.010095,,
+R2,354803897,352371110,明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,,0.009961,,
+R3,354824289,354477189,明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,,0.013244,,
+R4,357974847,354497886,明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,,0.010518,,
+R5,358014879,354529732,明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,,0.01063,,
+R1,352598329,357503785,明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,,0.008453,,
+R2,354803897,352371110,明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,,0.007663,,
+R3,354824289,354477189,明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,,0.007062,,
+R4,357974847,354497886,明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,,0.00713,,
+R5,358014879,354529732,明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,,0.006894,,
+R1,352598329,357503785,明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,,0.0172,,
+R2,354803897,352371110,明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,,0.016008,,
+R3,354824289,354477189,明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,,0.017535,,
+R4,357974847,354497886,明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,,0.018944,,
+R5,358014879,354529732,明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,,0.020146,,
+R1,352598329,357503785,明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,,19.720727,,
+R2,354803897,352371110,明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,,19.779877,,
+R3,354824289,354477189,明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,,19.891217,,
+R4,357974847,354497886,明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,,19.635781,,
+R5,358014879,354529732,明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,,19.652838,,
+R1,352598329,357503785,明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,,0.008054,,
+R2,354803897,352371110,明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,,0.004922,,
+R3,354824289,354477189,明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,,0.007999,,
+R4,357974847,354497886,明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,,0.005696,,
+R5,358014879,354529732,明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,,0.009227,,
+R1,352598329,357503785,明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,,1.192171,,
+R2,354803897,352371110,明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,,1.067886,,
+R3,354824289,354477189,明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,,0.971358,,
+R4,357974847,354497886,明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,,0.993953,,
+R5,358014879,354529732,明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,,1.02369,,
+R1,352598329,357503785,明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,,12.011975,,
+R2,354803897,352371110,明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,,12.003927,,
+R3,354824289,354477189,明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,,12.006471,,
+R4,357974847,354497886,明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,,12.005861,,
+R5,358014879,354529732,明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,,12.00828,,
+R1,352598329,357503785,明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,,3.079026,,
+R2,354803897,352371110,明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,,3.079134,,
+R3,354824289,354477189,明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,,3.07928,,
+R4,357974847,354497886,明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,,3.077404,,
+R5,358014879,354529732,明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,,3.079163,,
+R1,352598329,357503785,明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,,0.325662,,
+R2,354803897,352371110,明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,,0.279993,,
+R3,354824289,354477189,明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,,0.301363,,
+R4,357974847,354497886,明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,,0.296905,,
+R5,358014879,354529732,明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,,0.289511,,
+R1,352598329,357503785,明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,,0.004524,,
+R2,354803897,352371110,明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,,0.002255,,
+R3,354824289,354477189,明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,,0.001804,,
+R4,357974847,354497886,明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,,0.002853,,
+R5,358014879,354529732,明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,,0.002471,,

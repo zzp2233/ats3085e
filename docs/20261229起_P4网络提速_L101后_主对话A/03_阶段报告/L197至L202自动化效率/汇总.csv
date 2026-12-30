@@ -1,0 +1,50 @@
+﻿层级,设备侧指标,报告字段,基线有值轮数,候选有值轮数,可配对轮数,基线已测合计秒,候选已测合计秒,基线配对合计秒,候选配对合计秒,候选减基线配对合计秒,配对变化百分比,单轮配对差值中位数秒
+整轮,单轮流程,invocation_seconds,5,5,5,702.5139999999665,658.3920000000508,702.5139999999665,658.3920000000508,-44.121999999915715,-6.280586579045801,-8.311999999976251
+主项,写入前保护检查,seconds.preflight,5,5,5,183.375,167.06400000001304,183.375,167.06400000001304,-16.31099999998696,-8.894887525555262,-4.280999999959022
+主项,写入与自动启动,seconds.write_and_auto_start,5,5,5,76.23399999999674,74.39000000007218,76.23399999999674,74.39000000007218,-1.8439999999245629,-2.4188682214296007,-0.3130000000237487
+主项,顺序验收,seconds.ordered_acceptance,5,5,5,437.4519999999902,412.06400000007125,437.4519999999902,412.06400000007125,-25.387999999918975,-5.803608167277677,-5.342999999935273
+子项,下载器写入,vendor_write_seconds,5,5,5,7.377000000000001,7.402,7.377000000000001,7.402,0.024999999999999467,0.3388911481632027,0.004999999999999893
+子项,下载启动至确认自启,download_launch_to_start_confirmation_seconds,5,5,5,60.001,59.422,60.001,59.422,-0.5790000000000006,-0.9649839169347189,0.0
+子项,SDK 收尾等待,sdk_drain_seconds,5,5,5,11.517000000000001,11.5,11.517000000000001,11.5,-0.017000000000001236,-0.14760788399757954,0.0
+子项,顺序验收预检,ordered_seconds.precheck,5,5,5,79.782747,63.807217,79.782747,63.807217,-15.97553,-20.023790356579223,-3.2624370000000003
+子项,ATS 先启动,ordered_seconds.ats-first,5,5,5,6.278122,6.516083,6.278122,6.516083,0.2379610000000003,3.7903213731749767,-0.011525999999999925
+子项,UMA 后启动,ordered_seconds.uma-second,5,5,5,31.50699,31.491971,31.50699,31.491971,-0.015018999999998783,-0.047668787148498745,-0.019206999999999752
+子项,ATS 重新挂载,ordered_seconds.ats-remount,5,5,5,2.879016,2.754677,2.879016,2.754677,-0.12433899999999998,-4.318801979565239,-0.040359000000000034
+子项,文件盘点和安全退出,ordered_seconds.fat-and-eject,5,5,5,16.881575,16.903566,16.881575,16.903566,0.021990999999999872,0.1302662814340479,-0.000156000000000045
+子项,本地传输与观察,ordered_seconds.local-once,5,5,5,158.557627,158.765925,158.557627,158.765925,0.20829800000001342,0.13137053318792002,0.06284399999999835
+子项,传输后保护读回,ordered_seconds.post-local,5,5,5,136.303859,126.498192,136.303859,126.498192,-9.805666999999985,-7.193976070772865,-2.3287650000000006
+明细,本地命令回显至通过,local.uart_echo_to_pass_ns,5,5,5,98.3556099,98.6385517,98.3556099,98.6385517,0.28294179999998903,0.28767225406630215,0.08515590000000017
+明细,终态至串口采集结束,local.post_terminal_ns,5,5,5,59.4328128,59.7662526,59.4328128,59.7662526,0.33343980000000073,0.5610365457917562,0.06061220000000134
+明细,写入回执与 USB 检查,timing_detail_seconds.write_receipt_and_usb,0,5,0,,4.869573,,,,,
+明细,写前初始 USB 与空闲检查,timing_detail_seconds.preflash.initial_usb_and_idle,0,5,0,,5.182116000000001,,,,,
+明细,写前初始观察,timing_detail_seconds.preflash.initial_observation,0,5,0,,2.267745,,,,,
+明细,写前初始 AT 检查,timing_detail_seconds.preflash.initial_at,0,5,0,,0.046098,,,,,
+明细,写前应用和参数读回,timing_detail_seconds.preflash.app_and_parameters,0,5,0,,3.374535,,,,,
+明细,写前保护链读回,timing_detail_seconds.preflash.journal_read,0,5,0,,103.500536,,,,,
+明细,写前链归档与比较,timing_detail_seconds.preflash.journal_archive_and_compare,0,5,0,,0.007572,,,,,
+明细,写前NVRAM 双读,timing_detail_seconds.preflash.nvram_double_read,0,5,0,,23.204786,,,,,
+明细,写前ATS 盘点启动,timing_detail_seconds.preflash.inventory_ats_boot,0,5,0,,3.5333419999999998,,,,,
+明细,写前FAT 与录音校验,timing_detail_seconds.preflash.fat_and_recording,0,5,0,,24.738958,,,,,
+明细,写前FAT 清单读取,timing_detail_seconds.preflash.fat_inventory_read,0,5,0,,15.452173,,,,,
+明细,写前等待 FAT 卷就绪,timing_detail_seconds.preflash.fat_volume_ready,0,5,0,,9.279217,,,,,
+明细,写前串口归档,timing_detail_seconds.preflash.uart_archive,0,5,0,,0.052188,,,,,
+明细,顺序验收前初始 AT 检查,timing_detail_seconds.ordered.before.initial_at,0,5,0,,0.045742000000000005,,,,,
+明细,顺序验收前初始观察,timing_detail_seconds.ordered.before.initial_observation,0,5,0,,3.5577259999999997,,,,,
+明细,顺序验收前应用和参数读回,timing_detail_seconds.ordered.before.app_and_parameters,0,5,0,,1.575068,,,,,
+明细,顺序验收前保护链读回,timing_detail_seconds.ordered.before.journal_read,0,5,0,,48.076111,,,,,
+明细,顺序验收前链归档与比较,timing_detail_seconds.ordered.before.journal_archive_and_compare,0,5,0,,0.007337,,,,,
+明细,顺序验收前NVRAM 双读,timing_detail_seconds.ordered.before.nvram_double_read,0,5,0,,10.407793999999999,,,,,
+明细,顺序验收后应用和参数读回,timing_detail_seconds.ordered.after.app_and_parameters,0,5,0,,3.154793,,,,,
+明细,顺序验收后保护链读回,timing_detail_seconds.ordered.after.journal_read,0,5,0,,98.610902,,,,,
+明细,顺序验收后链归档与比较,timing_detail_seconds.ordered.after.journal_archive_and_compare,0,5,0,,0.011172,,,,,
+明细,顺序验收后NVRAM 双读,timing_detail_seconds.ordered.after.nvram_double_read,0,5,0,,23.537079,,,,,
+明细,顺序验收后最终 AT 与 USB 检查,timing_detail_seconds.ordered.after.final_at_and_usb,0,5,0,,0.054447999999999996,,,,,
+明细,顺序验收归档基准检查,timing_detail_seconds.ordered.archive_reference,0,5,0,,0.037202,,,,,
+明细,顺序验收板端串口归档,timing_detail_seconds.ordered.board_uart_archive,0,5,0,,0.089833,,,,,
+明细,顺序验收本地发令至终态,timing_detail_seconds.ordered.local_command_to_terminal,0,5,0,,98.68044,,,,,
+明细,顺序验收本地串口归档与复算,timing_detail_seconds.ordered.local_uart_archive_and_replay,0,5,0,,0.035898,,,,,
+明细,顺序验收连接适配器与空闲检查,timing_detail_seconds.ordered.open_adapters_and_idle_check,0,5,0,,5.249058,,,,,
+明细,顺序验收终态后观察,timing_detail_seconds.ordered.post_terminal_observation,0,5,0,,60.036514,,,,,
+明细,顺序验收本地传输前 FAT 与录音校验,timing_detail_seconds.ordered.pre_local_fat_and_recording,0,5,0,,15.394006999999998,,,,,
+明细,顺序验收本地传输前安全退出 MSC,timing_detail_seconds.ordered.pre_local_msc_eject,0,5,0,,1.493434,,,,,
+明细,顺序验收本地传输前 MSC 就绪,timing_detail_seconds.ordered.pre_local_msc_ready,0,5,0,,0.013907000000000001,,,,,
