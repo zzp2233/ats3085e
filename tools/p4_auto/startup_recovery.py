@@ -33,16 +33,49 @@ def replay_transfer(raw):
     return dict(parsed, hardware_sha_check=False, sha_engine='software-fallback', hardware_sha_rc=-116)
 
 
-def verify_terminal(source, out):
+SPLIT_ERROR = 'not enough values to unpack (expected 3, got 1)'
+
+
+def split_stop_receipt(out):
+    archive = out.parents[2]
+    audit.require(archive.name == 'L192' and out == archive / 'tmp/R1/ordered', 'L192 R1 path required')
+    evidence = audit.Evidence(archive, 'R1_RESUME_SHA256SUMS.txt')
+    prefix = 'tmp/R1/ordered/'
+    history = evidence.obj(prefix + 'recovery-report.json')
+    audit.require(history['decision'] == 'freeze' and history['stage'] == 'local-once' and
+                  history['reason'] == SPLIT_ERROR and history['writes'] == 0, 'original UART split stop required')
+    lock = evidence.obj(prefix + 'local.once.json')
+    audit.require(lock['port'] == 4 and lock['command'] == 'app p4local', 'original local intent required')
+    raw = evidence.read(prefix + 'local-uart.tsv')
+    try:
+        for row in raw.splitlines():
+            if row.strip():
+                _, _, _ = row.split(b'\t', 2)
+    except ValueError as exc:
+        audit.require(str(exc) == SPLIT_ERROR, 'original UART split error not reproduced')
+    else:
+        raise ValueError('original UART split error not reproduced')
+    parsed = replay_transfer(raw)
+    audit.require(parsed['hardware_sha_check'] and parsed['tid'] == 346457306,
+                  'original R1 hardware SHA and transaction required')
+    return parsed
+
+
+def verify_terminal(source, out, *, l192_split_stop=False):
+    out = out.resolve(strict=True)
     expected = board.verify_source(source)
     verify_reference(source)
-    history = json.loads((out / 'recovery-report.json').read_bytes())
-    audit.require(history['stage'] == 'local-once' and (out / 'local.once.json').is_file() and
-                  history['reason'].startswith('missing or duplicate UART evidence: P4SHA VERIFY'),
-                  'original SHA-parser stop required')
-    parsed = replay_transfer((out / 'local-uart.tsv').read_bytes())
-    audit.require(parsed['sha_engine'] == 'software-fallback', 'fallback receipt required')
-    audit.persist_once(out / 'readback.once.json', {'mode': 'read-only', 'tid': parsed['tid']})
+    if l192_split_stop:
+        parsed = split_stop_receipt(out)
+        audit.require((out.parents[2] / 'R1_FINAL_READBACK_BOARD_TEST.md').is_file(), 'operation sheet required')
+        decision_label = 'accepted-readback-after-uart-split-stop'
+        for name in ('after-user.bin', 'after-journal.bin', 'readback-uart.tsv', 'final-readback.json'):
+            audit.require(not (out / name).exists(), 'readback output already exists: ' + name)
+    else:
+        parsed = fallback_stop_receipt(out)
+        decision_label = 'accepted-with-sha-fallback'
+    audit.persist_once(out / 'readback.once.json', {'mode': 'read-only', 'tid': parsed['tid'],
+                                                   'receipt': decision_label})
     start = time.perf_counter()
     Capture, storage, _, uma, usb, _ = board.adapters(UMA)
     uma.check_idle()
@@ -52,15 +85,31 @@ def verify_terminal(source, out):
             cap.at(b'AT+CGMM', rb'^UMA503-V7$')
             cap.at(b'AT+CFUN?', rb'^[+]CFUN: *1 *$')
             records = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'after')
+            if l192_split_stop:
+                cap.at(b'AT+CFUN?', rb'^[+]CFUN: *1 *$')
+                uma.check_idle()
+                audit.require(uma.usb_state(board.UMA_USB) == 'normal' and not usb(board.ATS_USB), 'final USB state')
             cap.guard()
         finally:
             with (out / 'readback-uart.tsv').open('xb') as stream:
                 stream.write(board.uart_bytes(cap.lines[:]))
-    result = {'decision': 'accepted-with-sha-fallback', 'records': records, 'local': parsed,
+    result = {'decision': decision_label, 'records': records, 'local': parsed,
               'readback_seconds': round(time.perf_counter()-start, 6)}
+    if l192_split_stop:
+        result.update(manual_intervention=True, consecutive_passes=0, rounds_required=5)
     audit.persist_once(out / 'final-readback.json', result)
     print(json.dumps(result, indent=2), flush=True)
     return 0
+
+
+def fallback_stop_receipt(out):
+    history = json.loads((out / 'recovery-report.json').read_bytes())
+    audit.require(history['stage'] == 'local-once' and (out / 'local.once.json').is_file() and
+                  history['reason'].startswith('missing or duplicate UART evidence: P4SHA VERIFY'),
+                  'original SHA-parser stop required')
+    parsed = replay_transfer((out / 'local-uart.tsv').read_bytes())
+    audit.require(parsed['sha_engine'] == 'software-fallback', 'fallback receipt required')
+    return parsed
 
 
 def run(source, out, *, ats_write_ready=False):
@@ -194,12 +243,15 @@ def main(argv=None):
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--authorize-missing-receipt', action='store_true')
     parser.add_argument('--readback-only', action='store_true')
+    parser.add_argument('--l192-r1-uart-split-stop', action='store_true')
     args = parser.parse_args(argv)
+    if args.l192_r1_uart_split_stop and not args.readback_only:
+        parser.error('--l192-r1-uart-split-stop requires --readback-only')
     if not args.authorize_missing_receipt:
         return 3
     try:
         if args.readback_only:
-            return verify_terminal(args.source, args.output)
+            return verify_terminal(args.source, args.output, l192_split_stop=args.l192_r1_uart_split_stop)
         return run(args.source, args.output)
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         print(str(exc), file=sys.stderr)

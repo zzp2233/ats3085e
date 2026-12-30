@@ -30,10 +30,10 @@ STEPS = ('ats_ready', 'uma_ready', 'protected_precheck', 'msc_exited', 'recordin
 
 
 class Evidence:
-    def __init__(self, root):
+    def __init__(self, root, manifest_name='SHA256SUMS.txt'):
         self.root = root.resolve(strict=True)
         self.pins = {}
-        manifest = (self.root / 'SHA256SUMS.txt').resolve(strict=True)
+        manifest = (self.root / manifest_name).resolve(strict=True)
         require(self.root in manifest.parents, 'checksum manifest points outside archive')
         for line in manifest.read_text(encoding='utf-8-sig').splitlines():
             sha256, name = line.split('  ', 1)
@@ -184,10 +184,17 @@ def uma_receipt(evidence, expected_sha):
 def local_uart(data, *, allow_sha_fallback=False):
     require(not ACTIVITY.search(data) and not SPI_FAULT.search(data), 'business activity or SPI fault in local window')
     rows = []
-    for line in data.splitlines():
-        if line.strip():
-            tick, port, payload = line.split(bytes((9,)), 2)
-            rows.append((int(tick), int(port), payload))
+    lines = data.split(b'\n')
+    for number, line in enumerate(lines, 1):
+        if number == len(lines) and not line:
+            break
+        if number < len(lines) and line.endswith(b'\r'):
+            line = line[:-1]
+        fields = line.split(b'\t', 2)
+        require(len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit(),
+                f'invalid UART TSV row {number}')
+        tick, port, payload = fields
+        rows.append((int(tick), int(port), payload))
     require(all(a[0] <= b[0] for a, b in zip(rows, rows[1:])), 'UART timestamps out of order')
 
     def one(port, pattern):

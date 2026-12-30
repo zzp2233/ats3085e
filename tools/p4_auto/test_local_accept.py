@@ -93,6 +93,16 @@ class HistoricalReplay(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 local.journal_state(bad, values)
 
+    def test_uart_lf_crlf_and_embedded_cr(self):
+        raw = local.Evidence(STAGE / 'L175').read('tmp/local-uart.tsv')
+        first, rest = raw.split(b'\n', 1)
+        augmented = first + b'\n' + first.split(b'\t', 2)[0] + b'\t6\tbackground\rtext\n' + rest
+        self.assertEqual(local.local_uart(augmented), local.local_uart(raw))
+        self.assertEqual(local.local_uart(augmented.replace(b'\n', b'\r\n')), local.local_uart(raw))
+        for malformed in (b'broken', b'', b'   ', b'1\tbad\tdata'):
+            with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, 'invalid UART TSV row 2'):
+                local.local_uart(first + b'\n' + malformed + b'\n' + rest)
+
 
 class Simulation(unittest.TestCase):
     def test_default_plan_and_live_block(self):
