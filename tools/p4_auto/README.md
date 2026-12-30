@@ -53,3 +53,13 @@ py -3.9 -B -m unittest discover -s tools/p4_auto -v
 ~~~
 
 测试依赖本机原始档案和本轮临时目录。local simulate 仅模拟防重复，local live 在本版本拒绝执行。未经现场验收不能把旧记录当成当前启动证明。
+
+## 本地实板证据复算
+
+在 ATS 根执行，统一入口 board 只允许读档。verify-source 核对写入前后证据，replay 核对同一笔传输。现场有运行锁，禁止重放写入和启动操作。现场步骤参见本机 L186/BOARD_TEST.md。
+
+~~~powershell
+$phase = 'artifacts/board_test/V2/P4_V2_0/V2.0.29'
+py -3.9 -B tools/p4_auto/cli.py board verify-source --source "$phase/L182"
+py -3.9 -B tools/p4_auto/cli.py board replay --output "$phase/L186/tmp/continuation"
+~~~

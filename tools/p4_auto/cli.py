@@ -59,6 +59,7 @@ def parser_for_cli():
     for name in ('live','upload','query-live','flash','reboot','build'):
         sub.add_parser(name,help='disabled for L184')
     sub.add_parser('local',help='L185 local module, pass its own arguments')
+    sub.add_parser('board',help='review ordered local board evidence')
     return parser
 
 
@@ -80,6 +81,12 @@ def package(args):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ['board']:
+        if argv[1:2] not in (['verify-source'], ['replay'], ['--help'], ['-h']):
+            print('board: select verify-source or replay. No device access.',file=sys.stderr)
+            return 3
+        from local_board import main as board_main
+        return board_main(argv[1:])
     if argv[:1] == ['local']:
         try:
             from local_accept import main as local_main
