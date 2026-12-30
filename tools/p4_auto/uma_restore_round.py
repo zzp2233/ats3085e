@@ -40,10 +40,6 @@ def prepare(source, out, expected, adapters, *, allow_inventory_boot=True):
                 audit.require(allow_inventory_boot, 'awaiting MSC from original inventory boot')
                 audit.require(not usb(None), 'unexpected Actions USB device')
                 cap.guard()
-                deadline = time.monotonic() + 15
-                while not usb(board.ATS_USB) and time.monotonic() < deadline:
-                    cap.guard()
-                    time.sleep(.2)
                 audit.persist_once(out / 'inventory-ats.once.json', {'reason': 'show the safely ejected ATS MSC for preflash FAT readback'})
                 # Preserve any old-peer fault seen only during the ATS restart.
                 cap.fault_start = sys.maxsize
@@ -51,10 +47,7 @@ def prepare(source, out, expected, adapters, *, allow_inventory_boot=True):
                 for marker in (board.VERSION.encode(), b'fs (/NOR:) init success', b'spi2_rc=0'):
                     cap.wait(4, idx, re.escape(marker), 45)
                 cap.guard()
-            devices = usb(board.ATS_USB)
-            audit.require(len(devices) == 1 and devices == usb(None) and 'PID_B00B' in next(iter(devices)), 'unique ATS MSC required')
-            volume = board.volume_path()
-            fat = inventory(volume)
+            volume, fat = wait_inventory(cap, usb, inventory)
             audit.require(fat == expected[2] and (volume / 'p4large35.m4a').stat().st_size == audit.SIZE,
                           'FAT or original audio differs')
             audit.persist_once(out / 'preflash-fat.json', fat)
@@ -63,6 +56,26 @@ def prepare(source, out, expected, adapters, *, allow_inventory_boot=True):
             with (out / 'preflash-uart.tsv').open('xb') as stream:
                 stream.write(board.uart_bytes(cap.lines[:]))
     audit.persist_once(out / 'preflash.pass.json', {'records': count, 'fat_entries': len(fat), 'source': source.name})
+
+
+def wait_inventory(cap, usb, inventory, timeout=25):
+    deadline = time.monotonic() + timeout
+    while True:
+        cap.guard()
+        devices = usb(board.ATS_USB)
+        audit.require(devices == usb(None) and len(devices) <= 1 and all('PID_B00B' in d for d in devices),
+                      'unexpected ATS USB device during disk wait')
+        if devices:
+            try:
+                volume = board.volume_path()
+            except (RuntimeError, ValueError) as exc:
+                if str(exc) != 'expected unique pinned ATS FAT volume':
+                    raise
+            else:
+                if (volume / 'p4large35.m4a').is_file():
+                    return volume, inventory(volume)
+        audit.require(time.monotonic() < deadline, 'ATS MSC or original recording did not become ready')
+        time.sleep(.25)
 
 
 def writer(uma, out):
