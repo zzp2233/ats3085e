@@ -203,7 +203,8 @@ def run(args):
                 local = uart_bytes(cap.lines[idx:])
                 with (out / 'local-uart.tsv').open('xb') as stream:
                     stream.write(local)
-                report['local'] = audit.local_uart(local)
+                from startup_recovery import replay_transfer
+                report['local'] = replay_transfer(local)
                 step('post-local')
                 inspect_board(cap, storage, fw, expected, out, 'after')
                 idle_at(cap)
@@ -240,7 +241,8 @@ def main(argv=None):
             return 0
         if args.mode == 'replay':
             audit.require(args.output is not None, 'evidence directory required')
-            print(json.dumps(audit.local_uart((args.output / 'local-uart.tsv').read_bytes()), indent=2))
+            from startup_recovery import replay_transfer
+            print(json.dumps(replay_transfer((args.output / 'local-uart.tsv').read_bytes()), indent=2))
             return 0
         audit.require(args.authorize_ordered_local and all((args.source, args.output, args.firmware, args.uma_root)),
                       'explicit authorization and paths required')

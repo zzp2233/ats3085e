@@ -181,7 +181,7 @@ def uma_receipt(evidence, expected_sha):
                 observed_usb='rom-only' if rom_only else ('normal' if ready else 'unconfirmed'))
 
 
-def local_uart(data):
+def local_uart(data, *, allow_sha_fallback=False):
     require(not ACTIVITY.search(data) and not SPI_FAULT.search(data), 'business activity or SPI fault in local window')
     rows = []
     for line in data.splitlines():
@@ -197,7 +197,14 @@ def local_uart(data):
         return matches[0]
 
     command, _ = one(4, rb'app p4local')
-    sha_read, _ = one(4, rb'P4SHA VERIFY stage=local engine=hw rc=0 .*bytes=3393986 .*read_rc=0 .*')
+    hardware = not allow_sha_fallback or b'P4SHA VERIFY stage=local engine=fallback rc=0 ' not in data
+    engine = b'hw' if hardware else b'fallback'
+    sha_read, _ = one(4, rb'P4SHA VERIFY stage=local engine=' + engine + rb' rc=0 .*bytes=3393986 .*read_rc=0 .*')
+    if not hardware:
+        error, _ = one(4, rb'P4SHA ERROR stage=local engine=hw rc=-116 .*')
+        timeout, _ = one(4, rb'P4SHA TIMEOUT stage=local .*')
+        stop, _ = one(4, rb'P4SHA STOP stage=local rc=0 confirmed=1 .*')
+        require(command < error < timeout < stop < sha_read, 'invalid SHA fallback sequence')
     completion, match = one(4, rb'W52 LOCAL tid=([0-9]+) bytes=3393986 groups=71 credits=707 resent=0 crc32=6abe20cd')
     tid = match[1]
     host_sync, _ = one(4, rb'SPI BOOT SYNC PASS tid=' + tid)
@@ -210,7 +217,7 @@ def local_uart(data):
     require(command < sha_read < min(host_sync, peer_sync) <= max(host_sync, peer_sync) < stream <= release <=
             host_pair <= completion <= terminal and stream <= peer_pair, 'local transfer order or sync freshness')
     return dict(tid=int(tid), bytes=SIZE, crc32='6abe20cd', resent=0, uart_echo_to_pass_ns=terminal-command,
-                post_terminal_ns=rows[-1][0]-terminal, hardware_sha_check=True)
+                post_terminal_ns=rows[-1][0]-terminal, hardware_sha_check=hardware)
 
 
 def archived_status(evidence, version, ats_sha, uma_sha):

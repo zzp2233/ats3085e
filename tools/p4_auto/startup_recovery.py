@@ -29,7 +29,7 @@ def replay_transfer(raw):
     offsets = [raw.index(item) for item in matches]
     audit.require(offsets == sorted(offsets), 'out-of-order SHA fallback evidence')
     # The shared UART validator checks the rest of the transaction and timestamps.
-    parsed = audit.local_uart(raw.replace(marker, b'P4SHA VERIFY stage=local engine=hw rc=0 '))
+    parsed = audit.local_uart(raw, allow_sha_fallback=True)
     return dict(parsed, hardware_sha_check=False, sha_engine='software-fallback', hardware_sha_rc=-116)
 
 
@@ -63,9 +63,16 @@ def verify_terminal(source, out):
     return 0
 
 
-def run(source, out):
+def run(source, out, *, ats_write_ready=False):
     out = out.resolve(strict=True)
-    audit.require(out.name == 'tmp' and (out.parent / 'BOARD_TEST.md').is_file(), 'operation sheet required')
+    tmp = next((p for p in (out, *out.parents) if p.name == 'tmp'), None)
+    audit.require(tmp is not None, 'round tmp directory required')
+    archive = tmp.parent
+    audit.require((archive / 'BOARD_TEST.md').is_file() and (archive / 'tmp').resolve() in (out, *out.parents),
+                  'operation sheet required')
+    if ats_write_ready:
+        proof = json.loads((out.parent / 'ats-write-ready.json').read_bytes())
+        audit.require(proof['version'] == board.VERSION and proof['nor'] and proof['spi'], 'ATS write startup required')
     audit.require(not any(out.rglob('*.once.json')), 'prior action intent exists')
     expected = board.verify_source(source)
     verify_reference(source)
@@ -121,24 +128,26 @@ def run(source, out):
                 runtime(cap)
                 report['branch'] = decision(state, True, False)
                 report['records'] = board.inspect_board(cap, storage, FIRMWARE, expected, out, 'before')
-                devices = usb(board.ATS_USB)
-                audit.require(devices == usb(None) and len(devices) <= 1, 'unexpected ATS USB devices')
-                if devices:
-                    device, = devices
-                    audit.require('PID_B00B' in device, 'expected ATS MSC')
-                    eject(device)
-                deadline = time.monotonic() + 12
-                while usb(board.ATS_USB):
-                    audit.require(time.monotonic() < deadline, 'MSC still present before ATS boot')
-                    time.sleep(.2)
-                audit.persist_once(out / 'before-fat.json', {'msc_absent': True, 'inventory_stage': 'after ordered boot'})
                 step('ats-first')
-                cap.fault_start = sys.maxsize
-                idx = board.send_once(cap, out, b'dbg reboot')
-                for marker in (board.VERSION.encode(), b'fs (/NOR:) init success', b'spi2_rc=0'):
-                    cap.wait(4, idx, re.escape(marker), 45)
-                cap.guard()
-                audit.persist_once(out / 'ats-ready.json', {'version': board.VERSION, 'nor': True, 'spi': True})
+                if not ats_write_ready:
+                    devices = usb(board.ATS_USB)
+                    audit.require(devices == usb(None) and len(devices) <= 1, 'unexpected ATS USB devices')
+                    if devices:
+                        device, = devices
+                        audit.require('PID_B00B' in device, 'expected ATS MSC')
+                        eject(device)
+                    deadline = time.monotonic() + 12
+                    while usb(board.ATS_USB):
+                        audit.require(time.monotonic() < deadline, 'MSC still present before ATS boot')
+                        time.sleep(.2)
+                    audit.persist_once(out / 'before-fat.json', {'msc_absent': True, 'inventory_stage': 'after ordered boot'})
+                    cap.fault_start = sys.maxsize
+                    idx = board.send_once(cap, out, b'dbg reboot')
+                    for marker in (board.VERSION.encode(), b'fs (/NOR:) init success', b'spi2_rc=0'):
+                        cap.wait(4, idx, re.escape(marker), 45)
+                    cap.guard()
+                audit.persist_once(out / 'ats-ready.json', {'version': board.VERSION, 'nor': True, 'spi': True,
+                                                          'from_writer': ats_write_ready})
                 step('uma-second')
                 idx = board.send_once(cap, out, b'AT+CFUN=1,1')
                 cap.fault_start = idx
