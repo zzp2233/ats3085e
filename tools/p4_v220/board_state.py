@@ -12,6 +12,9 @@ from capture import Capture
 HANDOVER = ARC.parent/'V2.0.18/HANDOVER_TO_V220.md'
 PRIVATE = ARC/'tmp/private'
 JOURNAL_LIMIT = 32 * 1024
+# L201 has 199 committed 160-byte records. Allow four additional records
+# per authorized transfer for the pilot and eight paired samples only.
+P4_L207_L219_LIMIT = (199 + 9 * 4) * 160
 
 
 def page(cap, address):
@@ -93,25 +96,49 @@ def snapshot(cap, dest):
 
 def journal(cap):
     """Read only the FAT16 directory, both chain entries and committed log bytes."""
+    return _read_journal(cap, JOURNAL_LIMIT)
+
+
+def network_journal(cap):
+    """Bounded readback for L207 through L219 and subsequent restoration."""
+    return _read_journal(cap, P4_L207_L219_LIMIT)
+
+
+def _read_journal(cap, limit):
+    return read_journal_sectors(_journal_sector_reader(cap), limit)
+
+
+def _journal_sector_reader(cap):
     def sector(index):
         require(0 <= index < 8448, 'FAT16 sector out of range')
         return page(cap, 0xbe0000 + 512*index)
+    return sector
+
+
+def read_journal_sectors(sector, limit, *, reserve_bytes=None, manifest_count=0):
+    """Read protected FAT16 bytes and optionally check space for network additions."""
     boot = sector(0)
     require(struct.unpack_from('<HBHBHHBH', boot, 11) == (512, 2, 2, 2, 512, 8448, 248, 17)
             and boot[39:43] == b'\x6f\0\0\0' and boot[-2:] == b'\x55\xaa', 'L40 FAT geometry')
     matches = []
+    free_slots = 0
+    directory_end = False
     for s in range(36, 68):
         data = sector(s)
         for p in range(0, 512, 32):
-            if data[p:p+11] == b'P4RECOV LOG' and not data[p+11] & 0x18:
+            directory_end |= data[p] == 0
+            if directory_end or data[p] == 0xe5:
+                free_slots += 1
+            elif data[p:p+11] == b'P4RECOV LOG' and not data[p+11] & 0x18:
                 matches.append(struct.unpack_from('<HI', data, p+26))
-        if any(data[p] == 0 for p in range(0, 512, 32)):
+        if directory_end:
+            free_slots += (67 - s) * 16
             break
     require(len(matches) == 1, 'missing or ambiguous journal')
     cluster, size = matches[0]
     # The protected series crossed 8 KiB at L67. Keep a bounded read and
     # retain the geometry, chain and dual-FAT validation below.
-    require(0 < size <= JOURNAL_LIMIT, 'unexpected recovery journal size')
+    require(0 < size <= limit, 'unexpected recovery journal size')
     result = bytearray()
     seen = set()
     while len(result) < size:
@@ -126,4 +153,18 @@ def journal(cap):
         require(copies[0] == copies[1], 'FAT copies differ')
         cluster = copies[0]
     require(cluster >= 0xfff8, 'unexpected FAT16 continuation')
+    if reserve_bytes is not None:
+        require(size <= reserve_bytes <= limit and manifest_count >= 0, 'invalid journal reservation')
+        require(free_slots >= manifest_count, 'insufficient FAT root slots')
+        fat = [b''.join(sector(base + i) for i in range(17)) for base in (2, 19)]
+        require(fat[0] == fat[1], 'FAT copies differ in capacity scan')
+        free_clusters = sum(entry == 0 for (entry,) in struct.iter_unpack('<H', fat[0][4:4192*2]))
+        needed = (reserve_bytes + 1023) // 1024 - len(seen) + manifest_count
+        require(free_clusters >= needed, 'insufficient FAT data clusters')
     return bytes(result[:size])
+
+
+def network_journal_preflight(cap, budget_bytes, manifest_count):
+    """Reserve one root entry and one data cluster per 8.3 manifest (at most 1 KiB)."""
+    return read_journal_sectors(_journal_sector_reader(cap), P4_L207_L219_LIMIT,
+                                reserve_bytes=budget_bytes, manifest_count=manifest_count)
